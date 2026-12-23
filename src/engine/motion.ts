@@ -66,6 +66,11 @@ function upperBound<T>(array: T[], t: number, when: (element: T) => number) {
   return lo
 }
 
+function smoothStep(t: number) {
+  t = Math.max(0, Math.min(1, t))
+  return t * t * t * (10 + t * (-15 + 6 * t))
+}
+
 function wristAt(anchors: Anchor[], t: number): Wrist {
   const index = upperBound(anchors, t + .045, a => a.time)
   if (index === 0) return anchors[0]
@@ -73,7 +78,7 @@ function wristAt(anchors: Anchor[], t: number): Wrist {
   const a = anchors[index - 1], b = anchors[index]
   const end = b.time - .045
   const start = Math.max(a.time - .045, Math.min(end - .015, Math.max(a.time + .04, end - .10)))
-  const f = smooth((t - start) / (end - start))
+  const f = smoothStep((t - start) / (end - start))
   return { x: mix(a.x, b.x, f), z: mix(a.z, b.z, f) }
 }
 
@@ -102,7 +107,7 @@ function goal(a: Gesture | undefined, b: Gesture | undefined, t: number, rest: P
 // A raised finger can swing aside while its neighbor plays. Project the
 // lateral angles toward finger order, distributing the adjustment between
 // the free digits. No point at or below the tops of the sharps can swing.
-function separate(chains: Chain[], side: Side, scale: number, restTimes: number[]) {
+function separate(chains: Chain[], side: Side, scale: number, restTimes: number[], wrist: Wrist) {
   const yaw = chains.map(c => c.yaw)
   const free = chains.map((c, i) => {
     const height = c.points[3].y - padRadius(i + 1, scale)
@@ -130,6 +135,14 @@ function separate(chains: Chain[], side: Side, scale: number, restTimes: number[
     }
     chain.yaw = yaw[i]
   })
+  for (let i = 0; i < chains.length; i++) {
+    if (restTimes[i] < .075) continue
+    const chain = chains[i]
+    const lift = 16 * smooth(Math.min(restTimes[i] / .16, 1))
+    if (!lift) continue
+    const tip = chain.points[3]
+    chains[i] = solveDigit(wrist, side, i + 1, { ...tip, y: tip.y + lift }, scale)
+  }
 }
 
 export function poseAt(motion: HandMotion, t: number): HandPose {
@@ -145,7 +158,7 @@ export function poseAt(motion: HandMotion, t: number): HandPose {
   // out before the next approach so a held pad stays on its target.
   if (motion.opposite.length) {
     const gap = sign(side) * (wrist.x - wristAt(motion.opposite, t).x)
-    const clearance = 146 * scale - gap
+    const clearance = 160 * scale - gap
     if (clearance > 0) wrist.x += sign(side) * clearance * smooth(Math.min(...restTimes) / .14)
   }
   const chains = steps.map(({ previous, next }, i) => {
@@ -168,7 +181,7 @@ export function poseAt(motion: HandMotion, t: number): HandPose {
     }
     return pose
   })
-  separate(chains, side, scale, restTimes)
+  separate(chains, side, scale, restTimes, wrist)
   return { side, wrist, scale, chains }
 }
 
@@ -177,3 +190,4 @@ export function padsOf(pose: HandPose): Pad[] {
     side: pose.side, finger: i + 1, point: chain.points[3], radius: padRadius(i + 1, pose.scale),
   }))
 }
+

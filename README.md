@@ -81,6 +81,11 @@ npm test
 npm run test:browser
 ```
 
+The fingering validation suite contains 25 canonical passages across major
+and minor scales, octave and pentascale patterns, triads, arpeggios and thirds.
+Each case compares the computed finger numbers with a standard professional
+fingering and rejects collision intervals or acceleration above 5,000 m/s².
+
 The Chrome smoke test runs the built HTML from disk, measures a nonzero audio signal and checks playback, stress maps, sample stepping, zoom, overlap navigation, camera changes, recomputation, CSV and MIDI downloads, phone layout and offline loading. Append `-- examples/clair-de-lune-claude-debussy.simulated.html` to test the longer replay too.
 
 Batch simulation writes MIDI and CSV. With the built app present it also generates an interactive HTML replay alongside them. The third argument selects both, left or right. Use a new output basename to keep earlier iterations.

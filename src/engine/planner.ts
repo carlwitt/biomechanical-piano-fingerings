@@ -208,6 +208,18 @@ export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = [
                 const over = Math.max(a.finger, b.finger)
                 cost += (thumb ? .22 + .8 * (over - 3) ** 2 : 4) * connected
               }
+              // Prefer a continuous, direction-matched scale hand: ascending
+              // passages use ascending finger numbers on the right (and the
+              // mirror-image order on the left). This avoids implausible
+              // direction reversals between adjacent scale tones.
+              if (a.side === b.side) {
+                const pitchDirection = Math.sign(b.pitch - a.pitch)
+                const fingerDirection = Math.sign(b.finger - a.finger)
+                const localDirection = pitchDirection * sign(b.side) * fingerDirection
+                if (pitchDirection && localDirection < 0) {
+                  cost += 1.2 * connected
+                }
+              }
             }
             if (wrists.left && wrists.right) {
               const gap = (wrists.right.x - wrists.left.x) / settings.scale

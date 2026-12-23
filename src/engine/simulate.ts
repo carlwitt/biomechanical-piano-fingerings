@@ -1,4 +1,4 @@
-import { StressRecorder } from './stress.ts'
+import { StressRecorder, STRIDE, valueAt } from './stress.ts'
 import { Keyboard } from './keyboard.ts'
 import { motionFor, poseAt, padsOf } from './motion.ts'
 import { plan } from './planner.ts'
@@ -73,6 +73,27 @@ export function simulate(score: Score, settings: Settings = defaults) {
   // strikes remain intact for MIDI note-offs and for the quality report.
   const sounding = strikes.map(n => ({ ...n, end: ringingEnd(n, score.pedal) }))
   const quality = compare(score.notes, strikes, score.pedal)
-  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality, measures: recorder.data }
+  let collisionFrames = 0
+  let maxCollision = 0
+  let maxAcceleration = 0
+  const framesWithMeasures = recorder.data.collision.length / STRIDE
+  for (let frame = 0; frame < framesWithMeasures; frame++) {
+    let frameCollision = 0
+    for (let part = 0; part < STRIDE; part++) {
+      frameCollision = Math.max(frameCollision, valueAt(recorder.data, 'collision', frame, part))
+      maxAcceleration = Math.max(maxAcceleration, valueAt(recorder.data, 'acceleration', frame, part))
+    }
+    if (frameCollision > 0) collisionFrames++
+    maxCollision = Math.max(maxCollision, frameCollision)
+  }
+  const viability = {
+    collisionFree: collisionFrames === 0,
+    accelerationBounded: maxAcceleration < 5000,
+    collisionFrames,
+    maxCollision,
+    maxAcceleration,
+  }
+  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality,
+    measures: recorder.data, viability }
 }
 export type Result = ReturnType<typeof simulate>
