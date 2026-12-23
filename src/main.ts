@@ -1,0 +1,387 @@
+import './style.css'
+import {
+  createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
+  Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
+  Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw,
+} from 'lucide'
+import { Player } from './audio.ts'
+import { examples } from './engine/examples.ts'
+import { readMidi, writeMidi } from './engine/midi.ts'
+import { digit, rows, asCsv } from './engine/report.ts'
+import { HZ, type Result } from './engine/simulate.ts'
+import { clamp, defaults, sides } from './engine/types.ts'
+import type { Score, Mode, Settings } from './engine/types.ts'
+import { createScene } from './view/scene.ts'
+import type { CameraView } from './view/scene.ts'
+import { measurements } from './view/measurements.ts'
+import { timeline, formatTime } from './view/roll.ts'
+import Simulator from './worker.ts?worker&inline'
+
+const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
+  Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
+  Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw }
+type Icon = keyof typeof icons
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+function icon(name: Icon) {
+  const slug = name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
+  return createElement(icons[name], { class: 'lucide lucide-' + slug, 'aria-hidden': 'true' })
+}
+document.querySelectorAll<HTMLElement>('[data-icon]').forEach(node => node.replaceWith(icon(node.dataset.icon as Icon)))
+
+let notice: number
+function message(text: string) {
+  clearTimeout(notice)
+  $('message').textContent = text
+  $('message').hidden = false
+  notice = window.setTimeout(() => { $('message').hidden = true }, 6000)
+}
+let scene: ReturnType<typeof createScene> | undefined
+try { scene = createScene($('scene')) }
+catch (e) {
+  console.error(e)
+  $('scene').textContent = 'This 3D view requires WebGL 2. Enable hardware acceleration or try another browser.'
+  $('scene').classList.add('unsupported')
+}
+const player = new Player()
+let resume = false, loop = false, animation = 0
+let result: Result | undefined, worker: Worker | undefined
+let example = 0
+let settings: Settings = { ...defaults }
+let onsets: number[] = []
+const roll = timeline($('roll'), seek, start => {
+  if (start) { resume = player.active; stop() }
+  else if (resume) play()
+})
+const measures = measurements(roll, seek, stop)
+const position = $<HTMLInputElement>('position')
+position.oninput = () => seek(position.valueAsNumber)
+function update(t: number) {
+  position.valueAsNumber = t
+  fill(position)
+  if (result?.score.pedal?.length)
+    $('pedal').classList.toggle('on', result.score.pedal.some(p => t >= p.start && t < p.end))
+  roll.time(t)
+  measures.time(t)
+  scene?.time(Math.round(t * HZ) / HZ)
+}
+function seek(time: number) {
+  if (!result) return
+  const t = clamp(time, 0, result.duration)
+  player.seek(t)
+  update(t)
+}
+function step(dir: number) {
+  const t = player.time
+  const index = dir < 0 ? onsets.findLastIndex(time => time < t - .004) : onsets.findIndex(time => time > t + .004)
+  seek(index < 0 ? (dir < 0 ? 0 : result?.duration ?? 0) : onsets[index])
+}
+function stop() {
+  cancelAnimationFrame(animation)
+  const playing = player.active
+  player.pause()
+  if (playing && result) update(Math.min(player.time, result.duration))
+  $('play').replaceChildren(icon('Play'))
+  $('play').setAttribute('aria-label', 'Play')
+}
+function tick() {
+  if (!result || !player.active) return
+  if (player.time >= result.duration) {
+    if (loop) player.seek(0)
+    else { stop(); seek(result.duration); return }
+  }
+  update(player.time)
+  animation = requestAnimationFrame(tick)
+}
+function play() {
+  if (!result || player.active) return
+  if (player.time >= result.duration - .001) player.seek(0)
+  player.play()
+  $('play').replaceChildren(icon('Pause'))
+  $('play').setAttribute('aria-label', 'Pause')
+  tick()
+}
+$('play').onclick = () => player.active ? stop() : play()
+$('prev').onclick = () => step(-1)
+$('next').onclick = () => step(1)
+
+function toggle(id: string, change: (on: boolean) => void) {
+  const el = $(id)
+  el.onclick = () => {
+    const on = el.getAttribute('aria-pressed') !== 'true'
+    el.setAttribute('aria-pressed', String(on))
+    change(on)
+  }
+}
+toggle('loop', value => { loop = value })
+toggle('labels', value => scene?.numbers(value))
+toggle('skeleton', value => scene?.skeleton(value))
+toggle('expand', value => {
+  document.body.classList.toggle('expanded', value)
+  $('expand').replaceChildren(icon(value ? 'Minimize' : 'Maximize'))
+  $('expand').setAttribute('aria-label', value ? 'Restore timeline' : 'Expand scene')
+  $('expand').title = value ? 'Restore timeline (F)' : 'Expand scene (F)'
+})
+$('fit').onclick = () => scene?.fit()
+
+function fill(el: HTMLInputElement) {
+  el.style.setProperty('--fill', (el.valueAsNumber - Number(el.min)) / (Number(el.max) - Number(el.min)) * 100 + '%')
+}
+const volume = $<HTMLInputElement>('volume')
+let lastVolume = 70
+function setVolume() {
+  const level = volume.valueAsNumber
+  player.setVolume(level / 100)
+  if (level) lastVolume = level
+  $('mute').replaceChildren(icon(level ? 'Volume2' : 'VolumeX'))
+  $('mute').setAttribute('aria-label', level ? 'Mute' : 'Unmute')
+  fill(volume)
+}
+volume.oninput = setVolume
+$('mute').onclick = () => { volume.valueAsNumber = volume.valueAsNumber ? 0 : lastVolume; setVolume() }
+
+function closeMenus() {
+  document.querySelectorAll<HTMLElement>('.menu').forEach(el => { el.hidden = true })
+  document.querySelectorAll('[data-menu]').forEach(el => el.setAttribute('aria-expanded', 'false'))
+}
+document.addEventListener('click', e => {
+  const el = (e.target as Element).closest<HTMLElement>('[data-menu]')
+  const menu = el && $(el.dataset.menu!)
+  const open = menu?.hidden
+  closeMenus()
+  if (open && el) {
+    menu.hidden = false
+    el.setAttribute('aria-expanded', 'true')
+  }
+})
+function menuOptions<T>(id: string, values: T[], selected: T, label: (value: T) => string, change: (value: T) => void) {
+  const buttons = values.map(value => {
+    const button = document.createElement('button')
+    button.textContent = label(value)
+    if (value === selected) {
+      button.classList.add('selected')
+      button.append(icon('Check'))
+    }
+    button.onclick = () => change(value)
+    return button
+  })
+  $(id).replaceChildren(...buttons)
+}
+function cameraMenu(view: CameraView) {
+  $('view').textContent = view
+  menuOptions<CameraView>('camera-menu', ['Perspective', 'Overhead', 'Side', 'Keyboard'], view, v => v, v => {
+    scene?.fit(v)
+    cameraMenu(v)
+  })
+}
+function speedMenu(rate: number) {
+  $('speed').firstElementChild!.textContent = rate + '×'
+  menuOptions('speed-menu', [.25, .5, .75, 1, 1.25, 1.5, 2], rate, r => r + '×', r => {
+    player.seek(player.time, r)
+    speedMenu(r)
+  })
+}
+function pieceMenu() {
+  menuOptions('examples', examples.map((_, i) => i), example, i => examples[i].name,
+    i => compute(examples[i], i, settings))
+}
+cameraMenu('Perspective')
+speedMenu(1)
+pieceMenu()
+
+function load(data: Result, index: number) {
+  result = data
+  example = index
+  settings = data.settings
+  const { score, strikes, quality, duration } = data
+  onsets = Array.from(new Set([...score.notes, ...strikes].map(n => Math.round(n.start * 1000) / 1000))).sort((a, b) => a - b)
+  player.load(data.sounding)
+  position.max = String(duration)
+  position.value = '0'
+  fill(position)
+  $('pedal').hidden = !score.pedal?.length
+  $('pedal').classList.toggle('on', score.pedal?.[0]?.start === 0)
+  $('piece-name').textContent = score.name
+  $('pieces').title = score.name + ' · ' + score.bpm + ' BPM · ' + score.notes.length + ' notes'
+  $('demo').hidden = index < 0
+  $('duration').textContent = formatTime(duration)
+  $<HTMLButtonElement>('export').disabled = false
+  const bad = quality.matched !== score.notes.length || quality.extra.length > 0
+  $('quality').classList.toggle('bad', bad)
+  $('quality').firstElementChild!.replaceWith(icon(bad ? 'CircleAlert' : 'CircleCheck'))
+  $('matches').textContent = quality.matched + ' / ' + score.notes.length + ' notes matched' + (quality.extra.length ? ' · ' + quality.extra.length + ' extra' : '')
+  $('timing').innerHTML = 'Mean onset error <strong>' + (quality.timing == null ? '—' : metric(quality.timing)) + '</strong>'
+  $('travel').innerHTML = 'Wrist travel <strong>' + (data.measures.travel / 1000).toFixed(2) + ' m</strong>'
+  for (const side of sides) {
+    document.querySelector('.legend .' + side)!.classList.toggle('unused', !data.motions.some(m => m.side === side))
+  }
+  document.title = score.name + ' · Keyform'
+  pieceMenu()
+  measures.load(data)
+  roll.load(data)
+  scene?.load(data)
+}
+function metric(value: number) {
+  return value < .1 ? '&lt;0.1 ms' : value.toFixed(1) + ' ms'
+}
+function compute(score: Score, index: number, opts: Settings) {
+  stop()
+  worker?.terminate()
+  $('loading').hidden = false
+  $('message').hidden = true
+  $<HTMLButtonElement>('export').disabled = true
+  const job = worker = new Simulator()
+  const finish = () => {
+    job.terminate()
+    $('loading').hidden = true
+    $<HTMLButtonElement>('export').disabled = !result
+  }
+  job.onmessage = ({ data }) => {
+    finish()
+    if (data.error) message(data.error)
+    else load(data.result, index)
+  }
+  job.onerror = () => { finish(); message('The simulation could not start. Try a shorter MIDI snippet or another browser.') }
+  job.postMessage({ score, settings: opts })
+}
+async function openFile(file: File) {
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    compute(readMidi(bytes, file.name), -1, settings)
+  } catch (e) { message(e instanceof Error ? e.message : 'Invalid MIDI file.') }
+}
+const upload = $<HTMLInputElement>('upload')
+document.querySelectorAll<HTMLButtonElement>('[data-import]').forEach(button => button.onclick = () => upload.click())
+upload.onchange = () => {
+  const file = upload.files?.[0]
+  if (file) void openFile(file)
+  upload.value = ''
+}
+window.ondragover = e => { e.preventDefault(); if (e.dataTransfer?.types.includes('Files')) $('drop').hidden = false }
+window.ondragleave = e => { if (!e.relatedTarget) $('drop').hidden = true }
+window.ondrop = e => {
+  e.preventDefault()
+  $('drop').hidden = true
+  const file = e.dataTransfer?.files[0]
+  if (file) void openFile(file)
+}
+
+function save(content: BlobPart, type: string, suffix: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([content], { type }))
+  a.download = (result?.score.name ?? 'Keyform').replace(/\.midi?$/i, '') + suffix
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+}
+$('export').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
+$('csv').onclick = () => { if (result) save(asCsv(result), 'text/csv', ' - fingering.csv') }
+
+document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach(el => el.onclick = () => el.closest('dialog')!.close())
+document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
+  const b = d.getBoundingClientRect()
+  if (e.target === d && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) d.close()
+})
+$('help').onclick = () => $<HTMLDialogElement>('help-dialog').showModal()
+const scale = $<HTMLInputElement>('scale'), weight = $<HTMLInputElement>('weight')
+function updateSettings() {
+  $('scale-label').textContent = scale.value + '%'
+  $('weight-label').textContent = weight.value + '×'
+  fill(scale)
+  fill(weight)
+}
+function setForm(opts: Settings) {
+  scale.valueAsNumber = Math.round(opts.scale * 100)
+  weight.valueAsNumber = opts.travelWeight
+  document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
+  updateSettings()
+}
+$('settings').onclick = () => {
+  stop()
+  setForm(settings)
+  $<HTMLDialogElement>('settings-dialog').showModal()
+}
+scale.oninput = weight.oninput = updateSettings
+$('reset').onclick = () => setForm(defaults)
+$('model').onsubmit = e => {
+  e.preventDefault()
+  const mode = new FormData($<HTMLFormElement>('model')).get('mode') as Mode
+  $<HTMLDialogElement>('settings-dialog').close()
+  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100, travelWeight: weight.valueAsNumber })
+}
+
+function delta(value: number | null) {
+  if (value == null) return '—'
+  return Math.abs(value) < .05 ? '0.0 ms' : (value > 0 ? '+' : '') + value.toFixed(1) + ' ms'
+}
+function showReport() {
+  if (!result) return
+  stop()
+  const q = result.quality
+  $('summary').innerHTML = [
+    ['Notes matched', q.matched + ' / ' + result.score.notes.length],
+    ['Extra strikes', q.extra.length],
+    ['Mean sound error', q.sounding == null ? '—' : metric(q.sounding)],
+    ['Mean hold error', q.duration == null ? '—' : metric(q.duration)],
+    ['Mean velocity error', q.velocity?.toFixed(1) ?? '—'],
+  ].map(([label, value]) => '<div>' + label + '<b>' + value + '</b></div>').join('')
+  const dialog = $<HTMLDialogElement>('report-dialog')
+  $('duplicates').textContent = result.score.duplicates ?
+    'Ignored ' + result.score.duplicates + ' duplicate zero-length notes. ' : ''
+  const filter = $<HTMLInputElement>('differences')
+  const entries = rows(result)
+  const issues = entries.filter(r => !r.input || !r.hit || Math.abs(r.sounding!) > 100)
+  filter.parentElement!.hidden = issues.length === 0
+  filter.checked = false
+  filter.nextElementSibling!.textContent = 'Only missed or extra notes and sound errors over 100 ms (' + issues.length + ')'
+  const display = () => {
+    $('report').replaceChildren(...(filter.checked ? issues : entries).map(r => {
+      const tr = document.createElement('tr')
+      tr.tabIndex = 0
+      const values = [formatTime(r.time), r.name, digit(r.assignment) || (r.input ? '—' : 'Extra'),
+        digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—')]
+      values.forEach((value, i) => {
+        const td = tr.insertCell()
+        td.textContent = value
+        if (i === 2) td.className = r.assignment?.side ?? 'bad'
+        if (i === 3) td.className = r.hit?.side ?? 'bad'
+        if (i === 6 && Math.abs(r.sounding ?? 0) > 100) td.className = 'bad'
+      })
+      tr.onclick = () => { dialog.close(); seek(r.hit?.start ?? r.time) }
+      tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tr.click() } }
+      return tr
+    }))
+    $('report').parentElement!.parentElement!.scrollTop = 0
+  }
+  filter.onchange = display
+  display()
+  dialog.showModal()
+}
+$('results').onclick = $('quality').onclick = showReport
+window.addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]') || e.altKey || e.ctrlKey || e.metaKey) return
+  if (e.key.toLowerCase() === 's') { e.preventDefault(); measures.toggle(); return }
+  if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault()
+    stop()
+    seek((Math.round(player.time * HZ) + (e.key === 'ArrowRight' ? 1 : -1)) / HZ)
+    return
+  }
+  if (e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.key !== ' ')) return
+  const keys: Record<string, string> = { ' ': 'play', l: 'loop', m: 'mute', r: 'fit', f: 'expand',
+    arrowleft: 'prev', arrowright: 'next' }
+  const action = keys[e.key.toLowerCase()]
+  if (action) { e.preventDefault(); $(action).click() }
+  if (e.key === 'Escape') {
+    if (!document.querySelector('.menu:not([hidden])') && document.body.classList.contains('expanded')) $('expand').click()
+    closeMenus()
+  }
+  if (e.key === 'Home') seek(0)
+  if (e.key === 'End') seek(result?.duration ?? 0)
+})
+const embedded = document.querySelector<HTMLMetaElement>('meta[name="keyform-midi"]')
+measures.show(location.hash === '#stress' || (!!embedded && location.hash !== '#roll'))
+if (embedded) {
+  const bytes = Uint8Array.from(atob(embedded.content), c => c.charCodeAt(0))
+  const score = readMidi(bytes, decodeURIComponent(embedded.dataset.title!))
+  settings.mode = embedded.dataset.mode as Mode
+  compute(score, -1, settings)
+} else compute(examples[0], 0, settings)

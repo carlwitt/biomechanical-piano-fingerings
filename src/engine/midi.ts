@@ -1,0 +1,103 @@
+import midiFile from 'midi-file'
+import type { MidiEvent } from 'midi-file'
+import type { Note, Score, PedalSpan } from './types.ts'
+import { clamp } from './types.ts'
+
+export function scoreFromNotes(name: string, bpm: number, notes: Note[]): Score {
+  if (!notes.length) throw Error('This file contains no note events.')
+  const list = [...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  return { name, bpm, notes: list.map((n, id) => ({ ...n, id })) }
+}
+
+export function readMidi(bytes: Uint8Array, name: string): Score {
+  if (bytes.length > 8_000_000) throw Error('Choose a MIDI snippet smaller than 8 MB.')
+  let file
+  try { file = midiFile.parseMidi(bytes) }
+  catch { throw Error('Could not read the file. Choose a standard .mid or .midi file.') }
+  const { header, tracks } = file
+  if (header.format === 2 || !header.ticksPerBeat)
+    throw Error('Choose a type 0 or 1 MIDI file with ticks per beat.')
+  const events = tracks.flatMap((track, index) => {
+    let ticks = 0
+    return track.map(event => ({ ticks: ticks += event.deltaTime, index, event }))
+  }).sort((a, b) => a.ticks - b.ticks)
+  const notes: Note[] = []
+  const pedal: PedalSpan[] = []
+  let down: number | undefined
+  const open = new Map<number, Note[]>()
+  let seconds = 0, lastTick = 0, tempo = 500000, bpm = 120
+  for (const { ticks, index, event } of events) {
+    seconds += (ticks - lastTick) * tempo / (header.ticksPerBeat * 1e6)
+    lastTick = ticks
+    if (event.type === 'setTempo') {
+      if (!event.microsecondsPerBeat) throw Error('Invalid tempo in this file.')
+      tempo = event.microsecondsPerBeat
+      if (!notes.length) bpm = Math.round(60e6 / tempo)
+    }
+    // A single damper pedal serves the whole instrument. Interpret
+    // CC64 on either track as the commanded state of that switch.
+    if (event.type === 'controller' && event.controllerType === 64) {
+      if (event.value >= 64) down ??= seconds
+      else if (down != null) {
+        if (seconds > down) pedal.push({ start: down, end: seconds })
+        down = undefined
+      }
+    }
+    if (event.type !== 'noteOn' && event.type !== 'noteOff') continue
+    const key = (index * 16 + event.channel) * 128 + event.noteNumber
+    const queue = open.get(key) ?? []
+    if (event.type === 'noteOn' && event.velocity > 0) {
+      const n = { pitch: event.noteNumber, start: seconds, end: seconds, velocity: event.velocity }
+      notes.push(n)
+      queue.push(n)
+      open.set(key, queue)
+    } else {
+      const n = queue.shift()
+      if (n) n.end = seconds
+    }
+  }
+  for (const queue of open.values())
+    for (const n of queue) n.end = Math.max(n.start + .1, seconds)
+  if (down != null && seconds > down) pedal.push({ start: down, end: seconds })
+  // Some type 1 scores double a real note on another staff with a
+  // zero-tick note. Only discard that exact, redundant placeholder.
+  const keyOf = (n: Note) => n.pitch + '/' + n.start
+  const audible = new Set(notes.filter(n => n.end > n.start).map(keyOf))
+  const clean = notes.filter(n => n.end > n.start || !audible.has(keyOf(n)))
+  for (const n of clean) if (n.end === n.start) n.end += .001
+  return { ...scoreFromNotes(name, bpm, clean), pedal, duplicates: notes.length - clean.length }
+}
+
+// A constant 120 BPM with 960 ticks/beat encodes the measured wall-clock
+// times to within 0.27 ms, even if the source had a changing tempo.
+export function writeMidi(notes: Note[], pedal: PedalSpan[] = []): Uint8Array<ArrayBuffer> {
+  const ticks = (time: number) => Math.max(0, Math.round(1920 * time))
+  const track: MidiEvent[] = [
+    { deltaTime: 0, type: 'trackName', text: 'Keyform' },
+    { deltaTime: 0, type: 'setTempo', microsecondsPerBeat: 500000 },
+  ]
+  const events: { tick: number; event: MidiEvent }[] = notes.flatMap(n => {
+    const channel = 'side' in n && n.side === 'left' ? 1 : 0
+    const info = { channel, noteNumber: n.pitch, deltaTime: 0 }
+    const start = ticks(n.start)
+    return [
+      { tick: start, event: { ...info, type: 'noteOn' as const, velocity: clamp(Math.round(n.velocity), 1, 127) } },
+      { tick: Math.max(start + 1, ticks(n.end)), event: { ...info, type: 'noteOff' as const, velocity: 0 } },
+    ]
+  })
+  for (const span of pedal) {
+    for (const channel of [0, 1]) {
+      for (const [time, value] of [[span.start, 127], [span.end, 0]]) {
+        events.push({ tick: ticks(time), event: { type: 'controller', channel, deltaTime: 0, controllerType: 64, value } })
+      }
+    }
+  }
+  events.sort((a, b) => a.tick - b.tick || Number(a.event.type === 'noteOn') - Number(b.event.type === 'noteOn'))
+  let previous = 0
+  for (const { tick, event } of events) {
+    track.push({ ...event, deltaTime: tick - previous })
+    previous = tick
+  }
+  track.push({ deltaTime: 0, type: 'endOfTrack' })
+  return new Uint8Array(midiFile.writeMidi({ header: { format: 0, numTracks: 1, ticksPerBeat: 960 }, tracks: [track] }))
+}

@@ -1,0 +1,160 @@
+import { hover, lengths, neutralYaw, solveDigit, yawLimit } from './hand.ts'
+import { collisions, PALM, PARTS, WRIST } from './collisions.ts'
+import type { HandPose } from './motion.ts'
+import { clamp, distance } from './types.ts'
+import type { Point } from './types.ts'
+
+export const metrics = ['stretch', 'acceleration', 'angle', 'rotation', 'collision'] as const
+export type Metric = typeof metrics[number]
+export const STRIDE = PARTS * 2
+export type Overlap = { first: number; last: number; peak: number; a: number; b: number; mm: number }
+
+// Fixed-rate simulation samples. Percent scores, tenths of degrees and
+// hundredths of a millimetre use compact integer storage for long files.
+export interface Measures {
+  stretch: Uint8Array
+  acceleration: Float32Array
+  angle: Int16Array
+  rotation: Uint8Array
+  collision: Uint16Array
+  // Deepest contact for each part. -1 is clear, -21 to -108 are keys.
+  partner: Int8Array
+  overlaps: Overlap[]
+  travel: number
+}
+export function valueAt(data: Measures, key: Metric, frame: number, part: number) {
+  const value = data[key][frame * STRIDE + part]
+  return key === 'angle' ? value / 10 : key === 'collision' ? value / 100 : value
+}
+export function largestPart(values: ArrayLike<number>, start: number, end: number) {
+  let index = start
+  for (let i = start + 1; i < end; i++)
+    if (Math.abs(values[i]) > Math.abs(values[index])) index = i
+  return index
+}
+
+// A bend is reported in the joint's own sagittal plane. Only the base
+// of each digit has a lateral degree of freedom in this model.
+export function rotationScore(finger: number, yaw: number) {
+  const neutral = neutralYaw(finger)
+  const limit = yawLimit(finger, yaw - neutral)
+  return 100 * clamp((yaw - neutral) / (limit - neutral), 0, 1) ** 2
+}
+function spans(points: Point[]) {
+  return [distance(points[0], points[3]), distance(points[0], points[2]), distance(points[1], points[3])]
+}
+function reference(scale: number) {
+  const wrist = { x: 0, z: 0 }
+  return Array.from({ length: 5 }, (_, i) => {
+    const target = hover(wrist, 'right', i + 1, scale)
+    const points = solveDigit(wrist, 'right', i + 1, target, scale).points
+    const [a, b, c] = lengths(i + 1, scale)
+    return { points, relaxed: spans(points), straight: [a + b + c, a + b, b + c] }
+  })
+}
+
+export class StressRecorder {
+  data: Measures
+  private ref: ReturnType<typeof reference>
+  private rate: number
+  private history = Array.from({ length: 3 }, () => new Float64Array(STRIDE * 3))
+  private frames: number
+  constructor(frames: number, hz: number, scale: number) {
+    this.frames = frames
+    this.rate = hz
+    const size = frames * STRIDE
+    this.data = { stretch: new Uint8Array(size), acceleration: new Float32Array(size),
+      angle: new Int16Array(size), rotation: new Uint8Array(size),
+      collision: new Uint16Array(size), partner: new Int8Array(size).fill(-1),
+      overlaps: [], travel: 0 }
+    this.ref = reference(scale)
+  }
+
+  // Include one actual pose before and after the replay for centered
+  // second differences even at the boundary. All positions are in mm.
+  sample(frame: number, poses: HandPose[], depths: Float32Array) {
+    const base = frame * STRIDE
+    const now = this.history[(frame + 3) % 3]
+    const prev = this.history[(frame + 2) % 3]
+    const before = this.history[(frame + 1) % 3]
+    const { angle, rotation, stretch, acceleration, collision, partner, overlaps } = this.data
+    const measurement = frame >= 0 && frame < this.frames
+    for (const { side, chains, wrist } of poses) {
+      const offset = side === 'left' ? 0 : PARTS
+      // The wrist and palm translate together. Their fixed offsets
+      // disappear in the second derivative.
+      for (const id of [offset + PALM, offset + WRIST]) {
+        now[3 * id] = wrist.x
+        now[3 * id + 2] = wrist.z
+      }
+      for (let i = 0; i < 5; i++) {
+        const chain = chains[i], part = offset + 3 * i
+        for (let j = 0; j < 3; j++) {
+          const point = chain.points[j + 1], pos = (part + j) * 3
+          now[pos] = point.x
+          now[pos + 1] = point.y
+          now[pos + 2] = point.z
+        }
+        if (!measurement) continue
+        const index = base + part
+        angle[index] = Math.round(chain.flex * 10)
+        angle[index + 1] = Math.round(chain.bend * 10)
+        angle[index + 2] = Math.round(chain.distal * 10)
+        rotation[index] = Math.round(rotationScore(i + 1, chain.yaw))
+        const reach = spans(chain.points)
+        const { relaxed, straight } = this.ref[i]
+        for (let j = 0; j < 3; j++) {
+          const extension = (reach[j] - relaxed[j]) / (straight[j] - relaxed[j])
+          stretch[index + j] = Math.round(100 * clamp(extension, 0, 1) ** 2)
+        }
+        if (!i) continue
+        // Adjacent fingers share web stretch. The palm reports the
+        // largest spread at the ends of the first links.
+        for (let j = 0; j < 3; j++) {
+          const gap = Math.abs(chain.points[j + 1].x - chains[i - 1].points[j + 1].x)
+          const normal = Math.abs(this.ref[i].points[j + 1].x - this.ref[i - 1].points[j + 1].x)
+          const spread = Math.round(100 * clamp(gap / Math.max(normal, 1) - 1, 0, 1) ** 2)
+          for (const id of [index + j, index + j - 3]) stretch[id] = Math.max(stretch[id], spread)
+          if (j === 0) stretch[base + offset + PALM] = Math.max(stretch[base + offset + PALM], spread)
+        }
+      }
+      if (frame > 0) {
+        const w = 3 * (offset + WRIST)
+        if (measurement) this.data.travel += Math.hypot(wrist.x - prev[w], wrist.z - prev[w + 2])
+        for (let part = offset; part < offset + PARTS; part++) {
+          const i = part * 3
+          const x = now[i] - 2 * prev[i] + before[i]
+          const y = now[i + 1] - 2 * prev[i + 1] + before[i + 1]
+          const z = now[i + 2] - 2 * prev[i + 2] + before[i + 2]
+          acceleration[base - STRIDE + part] = Math.sqrt(x*x + y*y + z*z) * this.rate ** 2 / 1000
+        }
+      }
+    }
+    if (!measurement) return
+    let maximum = 0, first = -1, second = -1
+    collisions(poses, depths, (a, b, mm) => {
+      const value = Math.round(mm * 100)
+      if (value > collision[base + a]) {
+        collision[base + a] = value
+        partner[base + a] = b
+      }
+      if (b >= 0 && value > collision[base + b]) {
+        collision[base + b] = value
+        partner[base + b] = a
+      }
+      if (mm > maximum) {
+        maximum = mm
+        first = a
+        second = b
+      }
+    })
+    if (!maximum) return
+    const event = overlaps.at(-1)
+    const peak = { peak: frame, a: first, b: second, mm: maximum }
+    if (!event || event.last < frame - 1) overlaps.push({ first: frame, last: frame, ...peak })
+    else {
+      event.last = frame
+      if (maximum > event.mm) Object.assign(event, peak)
+    }
+  }
+}

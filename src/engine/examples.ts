@@ -1,0 +1,45 @@
+import { scoreFromNotes } from './midi.ts'
+import type { Note } from './types.ts'
+
+function study() {
+  const bpm = 96
+  const eighth = 30 / bpm
+  const notes: Note[] = []
+  const measures = [
+    { bass: [50, 57, 53, 57], melody: [65, 69, 74, 72, 69, 65, 64, 62] },
+    { bass: [46, 53, 50, 53], melody: [65, 70, 74, 77, 76, 74, 72, 69] },
+    { bass: [48, 55, 52, 55], melody: [67, 72, 76, 74, 72, 67, 64, 67] },
+    { bass: [45, 52, 49, 52], melody: [64, 69, 73, 76, 74, 73, 69, 64] },
+    { bass: [50, 57, 53, 57], melody: [65, 69, 74, 77, 76, 72, 69, 65] },
+    { bass: [46, 53, 50, 53], melody: [62, 65, 70, 74, 72, 70, 69, 65] },
+    { bass: [45, 52, 49, 52], melody: [64, 69, 73, 76, 74, 73, 69, 64] },
+  ]
+  function add(pitch: number, at: number, length: number, velocity: number) {
+    notes.push({ pitch, start: at * eighth, end: (at + length) * eighth, velocity })
+  }
+  measures.forEach(({ bass, melody }, bar) => {
+    bass.forEach((p, i) => add(p, bar * 8 + i * 2, 1.8, i % 2 ? 56 : 68))
+    melody.forEach((p, i) => add(p, bar * 8 + i, .88, [88, 75, 80, 82, 86, 74, 70, 64][i]))
+  })
+  for (const p of [50, 57, 65, 69, 74]) add(p, 56, 7.4, 70)
+  return scoreFromNotes('Étude in D minor', bpm, notes)
+}
+
+function scaleDemo() {
+  const pitches = [60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60]
+  return scoreFromNotes('C major scale', 90, pitches.map((pitch, i) => ({
+    pitch, start: i / 3, end: (i + (i === 14 ? 2 : .94)) / 3, velocity: 62 + Math.min(i, 14 - i) * 4,
+  })))
+}
+
+function chords() {
+  const notes: Note[] = []
+  const shapes = [[48, 55, 64, 67, 72], [45, 52, 64, 69, 72], [41, 48, 65, 69, 72],
+    [43, 50, 62, 67, 71], [48, 55, 60, 64, 67, 72]]
+  shapes.forEach((shape, i) => shape.forEach(p => notes.push({
+    pitch: p, start: i * 1.5, end: i * 1.5 + 1.24, velocity: 57 + 6 * i,
+  })))
+  return scoreFromNotes('Chord progression', 80, notes)
+}
+
+export const examples = [study(), scaleDemo(), chords()]

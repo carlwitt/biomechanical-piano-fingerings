@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111317">
+  <title>Keyform · Piano fingering simulator</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2352e4cd'/%3E%3Cpath d='M9 10v12m7-16v20m7-16v12' stroke='%23111317' stroke-width='4'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <g fill="currentColor" transform="translate(6 0) skewX(-12)">
+          <rect x="0" y="7" width="4.3" height="19" rx="1.25"/>
+          <rect x="6.4" y="2" width="4.3" height="24" rx="1.25"/>
+          <rect x="12.8" y="6" width="4.3" height="24" rx="1.25"/>
+          <rect x="19.2" y="6" width="4.3" height="18" rx="1.25"/>
+        </g>
+      </svg>
+      <span>Keyform</span>
+    </div>
+    <span class="divider"></span>
+    <div class="picker">
+      <button id="pieces" data-menu="piece-menu" aria-expanded="false" aria-label="Choose MIDI piece">
+        <i data-icon="FileMusic"></i><span id="piece-name">Étude in D minor</span><span id="demo">Demo</span><i data-icon="ChevronDown"></i>
+      </button>
+      <div id="piece-menu" class="menu" hidden>
+        <div class="caption">Example passages</div>
+        <div id="examples"></div>
+        <hr><button data-import><i data-icon="Upload"></i>Import MIDI…</button>
+      </div>
+    </div>
+    <div class="header-end">
+      <button class="icon" id="help" title="How to use Keyform" aria-label="Help"><i data-icon="CircleHelp"></i></button>
+      <button data-import class="button" aria-label="Import MIDI"><i data-icon="Upload"></i><span>Import MIDI</span></button>
+      <button id="export" class="button primary" disabled aria-label="Export MIDI"><i data-icon="Download"></i><span>Export MIDI</span></button>
+    </div>
+    <input id="upload" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+  </header>
+  <main>
+    <section id="stage" aria-label="3D simulation">
+      <div id="scene"></div>
+      <div class="tools">
+        <div class="tool-group">
+          <div class="picker">
+            <button data-menu="camera-menu" aria-label="Camera view" aria-expanded="false">
+              <i data-icon="Box"></i><span id="view">Perspective</span><i data-icon="ChevronDown"></i>
+            </button>
+            <div class="menu" id="camera-menu" hidden></div>
+          </div>
+          <span class="divider"></span>
+          <button class="icon" id="fit" title="Reset camera (R)" aria-label="Reset camera"><i data-icon="Scan"></i></button>
+        </div>
+        <div class="tool-group">
+          <button id="labels" aria-pressed="true" title="Toggle finger numbers" aria-label="Finger numbers"><i data-icon="Hash"></i><span>Fingers</span></button>
+          <span class="divider"></span>
+          <button id="skeleton" aria-pressed="false" title="Toggle skeleton" aria-label="Skeleton"><i data-icon="Bone"></i><span>Skeleton</span></button>
+          <span class="divider"></span>
+          <button class="icon" id="expand" title="Expand scene (F)" aria-label="Expand scene" aria-pressed="false"><i data-icon="Maximize"></i></button>
+        </div>
+      </div>
+      <div class="legend">
+        <span class="left"><b></b>Left hand</span><span class="right"><b></b>Right hand</span><span id="pedal" hidden>Sustain</span>
+      </div>
+      <div class="hint"><i data-icon="Mouse"></i>Drag to orbit<span>·</span>Scroll to zoom</div>
+      <div id="loading" role="status" hidden><span class="spinner"></span>Solving fingering…</div>
+    </section>
+    <section id="dock" aria-label="Playback and fingering">
+      <div class="transport">
+        <div class="play-controls">
+          <button class="icon" id="prev" title="Previous onset (←)" aria-label="Previous onset"><i data-icon="SkipBack"></i></button>
+          <button id="play" class="play" title="Play or pause (Space)" aria-label="Play"><i data-icon="Play"></i></button>
+          <button class="icon" id="next" title="Next onset (→)" aria-label="Next onset"><i data-icon="SkipForward"></i></button>
+          <button class="icon" id="loop" title="Loop (L)" aria-label="Loop" aria-pressed="false"><i data-icon="Repeat2"></i></button>
+        </div>
+        <div class="clock"><span id="now">0:00.00</span><span class="slash">/</span><span id="duration">0:00.00</span></div>
+        <div class="picker">
+          <button id="speed" data-menu="speed-menu" aria-label="Playback speed" aria-expanded="false"><span>1×</span><i data-icon="ChevronDown"></i></button>
+          <div id="speed-menu" class="menu up" hidden></div>
+        </div>
+        <div id="view-switch" role="group" aria-label="Timeline view">
+          <button id="show-roll" aria-label="Piano roll" aria-pressed="true" title="Piano roll (S)"><i data-icon="Piano"></i><span>Piano roll</span></button>
+          <button id="show-stress" aria-label="Hand stress" aria-pressed="false" title="Hand stress (S)"><i data-icon="Activity"></i><span>Hand stress</span></button>
+        </div>
+        <div class="space"></div>
+        <div class="sound">
+          <button class="icon" id="mute" title="Mute (M)" aria-label="Mute"><i data-icon="Volume2"></i></button>
+          <input type="range" min="0" max="100" value="70" id="volume" aria-label="Volume">
+        </div>
+        <span class="divider"></span>
+        <button id="settings" title="Adjust hand size and optimization" aria-label="Model settings"><i data-icon="SlidersHorizontal"></i><span>Model settings</span></button>
+      </div>
+      <input id="position" type="range" min="0" max="1" value="0" step="0.001" aria-label="Seek through entire piece" hidden>
+      <section id="stress" hidden aria-label="Hand stress">
+        <div class="measure-head">
+          <div class="part-field">
+            <select id="part" aria-label="Inspect hand part"></select>
+            <i data-icon="ChevronDown"></i>
+          </div>
+          <div class="thermal-scale">Low<b></b>High</div>
+          <button id="measure-help" class="icon" aria-label="Measurement guide" title="Measurement guide"><i data-icon="Info"></i></button>
+          <button id="measure-zoom" aria-label="One second timeline" aria-pressed="false"><i data-icon="ZoomIn"></i><span>1 s</span></button>
+          <span id="overlap-pair"></span>
+          <div class="validation">
+            <span id="overlap-count"></span>
+            <button id="overlap-back" class="icon" aria-label="Previous overlap" title="Previous overlap peak"><i data-icon="ChevronLeft"></i></button>
+            <button id="overlap-next" class="icon" aria-label="Next overlap" title="Next overlap peak"><i data-icon="ChevronRight"></i></button>
+          </div>
+        </div>
+        <div id="maps"></div>
+        <div id="part-hint" hidden></div>
+      </section>
+      <div id="roll" role="slider" aria-label="Simulation timeline" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0" tabindex="0">
+        <canvas></canvas><div id="cursor"></div>
+      </div>
+    </section>
+    <footer>
+      <button id="quality" title="View note-by-note results">
+        <i data-icon="CircleCheck"></i><span id="matches">Analyzing notes…</span>
+      </button>
+      <span class="divider"></span><span class="metric" id="timing"></span>
+      <span class="divider"></span><span class="metric" id="travel"></span>
+      <button id="results"><i data-icon="ListMusic"></i>Fingering report<i data-icon="ChevronRight"></i></button>
+    </footer>
+  </main>
+
+  <dialog id="settings-dialog">
+    <form id="model">
+      <div class="dialog-title">
+        <h2>Model settings</h2><button type="button" data-close class="icon" aria-label="Close"><i data-icon="X"></i></button>
+      </div>
+      <fieldset><legend>Hands</legend>
+        <div class="tabs">
+          <label><input type="radio" name="mode" value="both" checked>Both hands</label>
+          <label><input type="radio" name="mode" value="left">Left only</label>
+          <label><input type="radio" name="mode" value="right">Right only</label>
+        </div>
+      </fieldset>
+      <label class="setting">Hand scale <output id="scale-label"></output>
+        <input type="range" name="scale" id="scale" min="80" max="120" step="1" value="100">
+      </label>
+      <p>Scales the fingers and palm together. The 88-key piano stays at full size.</p>
+      <label class="setting">Wrist travel penalty <output id="weight-label"></output>
+        <input type="range" name="travelWeight" id="weight" min="0" max="4" step=".25" value="1">
+      </label>
+      <p>A higher weight favors less wrist movement. The solver also considers reach, finger stretch and joint angles.</p>
+      <div class="dialog-actions">
+        <button id="reset" type="button">Reset defaults</button>
+        <button class="button primary" type="submit"><i data-icon="RefreshCw"></i>Recompute</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="report-dialog">
+    <div class="dialog-title"><h2>Fingering report</h2><button data-close class="icon" aria-label="Close"><i data-icon="X"></i></button></div>
+    <div id="summary"></div>
+    <p><span id="duplicates"></span>Each input note is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain. Select a row to inspect that strike.</p>
+    <label class="filter" hidden><input type="checkbox" id="differences"> <span></span></label>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Time</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th></tr></thead>
+        <tbody id="report"></tbody>
+      </table>
+    </div>
+    <div class="dialog-actions">
+      <button id="csv" class="button"><i data-icon="Table2"></i>Save CSV</button>
+      <button data-close class="button primary">Done</button>
+    </div>
+  </dialog>
+  <dialog id="measure-dialog">
+    <div class="dialog-title"><h2>Reading hand stress</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
+    <p>Each map shows both hands from above. By default, the number above a map shows the greatest magnitude across both hands. The traces show each hand separately. Hover to preview a segment. Select it to follow it across all five timelines. Select it again to clear.</p>
+    <p>Scrub to inspect a pose. Choose <b>1 s</b> to zoom in around the playhead. Shift + ← or → moves one 360 Hz sample. The overlap arrows jump to the deepest contact in each continuous interval.</p>
+    <h3>Stretch · 0–100</h3>
+    <p>Estimates how far a finger straightens or spreads from its hover pose. The palm shows the greatest spread between neighboring first links.</p>
+    <h3>Acceleration · m/s²</h3>
+    <p>Magnitude at the far end of each segment in simulation time. A logarithmic scale shows small movements and sharp spikes together. The color saturates at 1,000 m/s².</p>
+    <h3>Bend angle · degrees</h3>
+    <p>Local joint flexion is positive. Extension is negative and violet. A straight joint reads 0°. Positive color reaches its maximum at 105°. Palm and wrist translate together and stay at 0°.</p>
+    <h3>Rotation · 0–100</h3>
+    <p>Sideways movement from the preferred angle toward the joint limit. Only the base joints can turn sideways. The finger hinges, palm and wrist have no independent twist.</p>
+    <h3>Collision · mm</h3>
+    <p>Zero means clear. Warm colors indicate the depth of overlap between simplified hand volumes or penetration below a moving key surface. Ordinary key presses are allowed. Color saturates at 10 mm.</p>
+    <p>Stretch and rotation are squared model scores. The motion and overlap values come from the simulated geometry. None of these measurements predicts injury.</p>
+  </dialog>
+  <dialog id="help-dialog">
+    <div class="dialog-title"><h2>Using Keyform</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
+    <p>Drop a piano MIDI file here or choose a sample from the title menu. Processing stays in this browser.</p>
+    <h3>Inspect the performance</h3>
+    <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
+    <h3>Check hand stress</h3>
+    <p>Press S to switch between the piano roll and five hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
+    <h3>Understand the result</h3>
+    <p>Keyform searches for a low-effort fingering, solves the finger joints and measures key travel at 360 Hz. The roll, sound and exported MIDI come from key presses. Red outlines mark missed notes.</p>
+    <p>This model uses fixed palm geometry, coupled finger joints and fingertip contact. It can miss, shorten or add notes. CC64 controls one shared sustain pedal. Other MIDI controls are ignored. The effort model is experimental.</p>
+    <div class="shortcuts">
+      <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> Step</span>
+      <span><kbd>L</kbd> Loop</span><span><kbd>M</kbd> Mute</span>
+      <span><kbd>R</kbd> Reset view</span><span><kbd>F</kbd> Expand</span>
+    </div>
+  </dialog>
+  <div id="drop" hidden><i data-icon="FileMusic"></i>Drop a MIDI snippet to simulate</div>
+  <div id="message" hidden role="alert"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
