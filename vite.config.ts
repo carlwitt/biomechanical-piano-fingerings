@@ -4,6 +4,8 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 
 const licenses = ['three/LICENSE', 'midi-file/LICENSE.md', 'lucide/LICENSE', '@fontsource-variable/inter/LICENSE']
   .map(file => file + '\n' + readFileSync('node_modules/' + file, 'utf8'))
+  .concat('MyoSim MyoHand (derived joint data and dimensions)\nCopyright 2025 Vikash Kumar, Vittorio Caggiano\n' +
+    readFileSync('research/LICENSE-MyoSim', 'utf8'))
   .join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
 export default defineConfig({

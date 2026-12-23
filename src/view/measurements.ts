@@ -10,7 +10,7 @@ import { formatTime, type Plot, type timeline } from './roll.ts'
 const names = { stretch: 'Stretch', acceleration: 'Acceleration', angle: 'Bend angle', rotation: 'Rotation', collision: 'Collision' }
 const digits = ['Thumb', 'Index', 'Middle', 'Ring', 'Little']
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
-function partName(part: number) {
+export function partName(part: number) {
   if (part < 0) return 'Key ' + pitchName(-part)
   const side = part < PARTS ? 'L' : 'R'
   const id = part % PARTS
@@ -27,10 +27,10 @@ const palette = Array.from({ length: 101 }, (_, i) => {
 })
 function heat(metric: Metric, value: number) {
   if (metric === 'angle' && value < 0) {
-    const f = -value / 34
+    const f = clamp(-value / 75, 0, 1)
     return 'rgb(' + [57 + f * 127, 75 + f * 55, 96 + f * 158].join(',') + ')'
   }
-  const normalized = metric === 'angle' ? value / 105 : metric === 'acceleration' ? Math.log1p(value) / Math.log(1001)
+  const normalized = metric === 'angle' ? value / 90 : metric === 'acceleration' ? Math.log1p(value) / Math.log(81)
     : metric === 'collision' ? (value ? .55 + .45 * value / 10 : 0) : value / 100
   return palette[clamp(Math.round(normalized * 100), 0, 100)]
 }
@@ -75,7 +75,7 @@ function schematic(side: number) {
   return svg + '</g>'
 }
 
-const legend = { stretch: '0–100', acceleration: 'log m/s²', angle: '−34…105°', rotation: '0–100', collision: '0–21 mm' }
+const legend = { stretch: '0–100', acceleration: 'log m/s²', angle: '−75…90°', rotation: '0–100', collision: '0–21 mm' }
 export function paintTraces(plot: Plot, selected = -1) {
   const { c, width, height, ruler, start, length, span, left, result } = plot
   const data = result.measures
@@ -109,7 +109,7 @@ export function paintTraces(plot: Plot, selected = -1) {
     c.fillStyle = '#2c313a'
     c.fillRect(0, Math.round(top), width, 1)
     const y = (v: number) => {
-      const ratio = key === 'angle' ? (v + 34) / 139 : key === 'acceleration' ? Math.log1p(v) / Math.log(10001)
+      const ratio = key === 'angle' ? (v + 75) / 165 : key === 'acceleration' ? Math.log1p(v) / Math.log(151)
         : key === 'collision' ? v / 21 : v / 100
       return top + lane - 4 - clamp(ratio, 0, 1) * (lane - 8)
     }
@@ -297,6 +297,14 @@ export function measurements(roll: ReturnType<typeof timeline>, seek: (time: num
       buttons.forEach(b => b.disabled = !count)
       $('position').hidden = data.duration <= (visible && detail ? 1 : 21)
       time(0)
+    },
+    inspect(id: number, frame: number) {
+      pause()
+      detail = true
+      clearHover()
+      select(id)
+      show(true)
+      seek(frame / HZ)
     },
     time,
     show,

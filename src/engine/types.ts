@@ -17,9 +17,8 @@ export interface Score {
 export interface Settings {
   mode: Mode
   scale: number
-  travelWeight: number
 }
-export const defaults: Settings = { mode: 'both', scale: 1, travelWeight: 1 }
+export const defaults: Settings = { mode: 'both', scale: 1.06 }
 export const sides: Side[] = ['left', 'right']
 export const sign = (side: Side) => side === 'right' ? 1 : -1
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))

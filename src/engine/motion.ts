@@ -1,63 +1,171 @@
-import { hover, solveDigit, padRadius, yawLimit } from './hand.ts'
-import type { Chain } from './hand.ts'
-import { keyFor, OFF, ON, RELEASE, strokeTime, travelAt } from './keyboard.ts'
-import type { Pad } from './keyboard.ts'
-import { mix, sign, smooth } from './types.ts'
-import type { Point, Side, Wrist, Fingering } from './types.ts'
+import { DOF, neutral, Rig, padRadius, limits, rad } from './hand.ts'
+import type { Chain, NativeLink } from './hand.ts'
+import { keyFor, ON, strokeTime, travelAt } from './keyboard.ts'
+import type { Pad, Key } from './keyboard.ts'
+import { clamp, mix, smooth, sign } from './types.ts'
+import type { Point, Side, Wrist, Fingering, PedalSpan } from './types.ts'
 import type { Plan, Anchor } from './planner.ts'
 
-interface Gesture {
+export interface Gesture {
   note: Fingering
   contact: number
   lift: number
   stroke: number
   surface: number
-  travel: number
+  key: Key
+  release: number
+  deep?: boolean
 }
+export const HZ = 360
+export const RATE = 60
+export const PRE = 15
 export interface HandMotion {
   side: Side
   scale: number
   anchors: Anchor[]
-  opposite: Anchor[]
   tracks: Gesture[][]
+  controls: Float64Array[]
+  frames?: Float64Array
+  firstFrame?: number
 }
 export interface HandPose {
   side: Side
-  wrist: Wrist
+  wrist: Wrist & { y?: number }
   scale: number
   chains: Chain[]
+  q?: Float64Array
+  palm?: Float64Array
+  native?: NativeLink[]
 }
 
-export function motionFor(plan: Plan, side: Side, scale: number): HandMotion | undefined {
+export function motionFor(
+  plan: Plan,
+  side: Side,
+  scale: number,
+  pedal: PedalSpan[] = [],
+): HandMotion | undefined {
   const anchors = plan.anchors[side]
   if (!anchors.length) return
-  // Reserve a return interval on the physical key even when a different
-  // finger or the other hand takes the repeated note.
   const nextTouches = new Map<number, number>()
   const maxLifts = new Map<number, number>()
   for (let i = plan.assignments.length - 1; i >= 0; i--) {
     const n = plan.assignments[i]
     const next = nextTouches.get(n.pitch)
-    if (next != null) maxLifts.set(n.id, next - .006)
+    if (next != null) maxLifts.set(n.id, next - 0.008)
     nextTouches.set(n.pitch, n.start - ON * strokeTime(n.velocity))
   }
   const tracks: Gesture[][] = Array.from({ length: 5 }, () => [])
   for (const n of plan.assignments) {
     if (n.side !== side) continue
-    const k = keyFor(n.pitch)!
-    const stroke = strokeTime(n.velocity)
-    const contact = n.start - ON * stroke
-    const track = tracks[n.finger - 1]
-    const prev = track.at(-1)
-    if (prev) prev.lift = Math.min(prev.lift, contact - (prev.note.pitch === n.pitch ? .006 : .033))
-    track.push({ note: n, contact, lift: Math.min(maxLifts.get(n.id) ?? Infinity, Math.max(n.start + .014, n.end + OFF * RELEASE)),
-      stroke, surface: k.top + padRadius(n.finger, scale), travel: travelAt(k, n.target.z) })
+    const key = keyFor(n.pitch)!,
+      stroke = strokeTime(n.velocity),
+      contact = n.start - ON * stroke
+    const track = tracks[n.finger - 1],
+      prev = track.at(-1)
+    if (prev) {
+      const dist = Math.abs(key.x - prev.key.x)
+      const gap = dist < 1 ? 0.012 : Math.max(0.092, Math.sqrt(dist * 0.00013))
+      prev.lift = Math.min(prev.lift, contact - gap)
+    }
+    const lift = Math.min(maxLifts.get(n.id) ?? Infinity, n.end + 0.012)
+    track.push({
+      note: n,
+      key,
+      stroke,
+      contact,
+      lift,
+      surface: key.top + padRadius(n.finger, scale),
+      release: 0.04,
+    })
   }
-  return { side, scale, anchors, tracks, opposite: plan.anchors[side === 'left' ? 'right' : 'left'] }
+  for (const track of tracks)
+    for (const g of track) {
+      g.lift = Math.max(g.lift, g.note.start + 0.036)
+      g.release = Math.min(0.04, Math.max(0.018, (g.lift - g.note.start - 0.4 * g.stroke) / 1.1))
+    }
+  // A wrist must be free to leave the last chord before a leap.
+  for (const track of tracks)
+    for (const g of track) {
+      const idx = upperBound(anchors, g.note.start + 0.001, (n) => n.time)
+      const start = anchors[Math.max(0, idx - 1)]
+      for (let j = idx; j < anchors.length && anchors[j].time < g.lift + 0.21; j++) {
+        const next = anchors[j],
+          dx = Math.abs(start.x - next.x)
+        const dist = Math.hypot(dx, 0.52 * (next.z - start.z))
+        if (dist < 53 * scale) continue
+        const lead = clamp(0.027 + 0.00075 * dist, 0.06, 0.24)
+        g.lift = Math.min(g.lift, Math.max(g.note.start + 0.044, next.time - lead))
+      }
+      g.release = Math.min(0.04, Math.max(0.018, (g.lift - g.note.start - 0.4 * g.stroke) / 1.1))
+    }
+  for (const [i, track] of tracks.entries())
+    for (const a of track) {
+      for (let j = 0; j < 5; j++) {
+        if (i === j) continue
+        const next = tracks[j][upperBound(tracks[j], a.note.start + 0.012, (b) => b.note.start)]
+        if (!next || next.contact > a.lift + 0.125) continue
+        const gap = (next.key.x - a.key.x) * sign(side) * Math.sign(j - i)
+        // Allow enough time to uncross, or move past a previous neighbor.
+        const limit = Math.min(i, j) === 0 ? 78 + 19 * Math.abs(i - j) : 23 + 18 * Math.abs(i - j)
+        if (gap > limit + 5 || (gap < 0 && (Math.min(i, j) > 0 || gap < -10))) {
+          const lead = clamp(gap < 0 ? 0.052 + 0.00044 * Math.abs(gap) : 0.00043 * gap, 0.022, 0.12)
+          a.lift = Math.max(a.note.start + 0.044, Math.min(a.lift, next.contact - lead))
+        }
+      }
+    }
+  // Anticipate a short grace note when the next hand position would
+  // otherwise place one long finger through its neighbour.
+  for (let i = 1; i < 5; i++)
+    for (const a of tracks[i]) {
+      const duration = a.note.end - a.note.start
+      if (duration > 0.085 || duration < 0.045) continue
+      for (let j = 1; j < 5; j++) {
+        if (i === j) continue
+        const next = tracks[j][upperBound(tracks[j], a.note.start + 0.012, (b) => b.note.start)]
+        if (!next || next.note.start - a.note.start > 0.09) continue
+        if ((next.key.x - a.key.x) * sign(side) * Math.sign(j - i) >= 0) continue
+        a.contact -= 0.035
+        a.lift = a.note.start + 0.002
+        a.release = 0.02
+        next.contact += 0.015
+        break
+      }
+    }
+  // For a large pedalled chord, let the little finger strike first and
+  // lift into the damper pedal before the index reaches the upper voice.
+  for (const a of tracks[4]) {
+    const b = closest(tracks[1], a.note.start)
+    if (!b || Math.abs(a.note.start - b.note.start) > 0.012) continue
+    if (Math.abs(b.key.x - a.key.x) < 100 * scale) continue
+    if (!pedal.some((p) => p.start <= a.contact - 0.055 && p.end >= a.note.end)) continue
+    a.contact -= 0.048
+    a.lift = a.note.start - 0.01
+    a.release = 0.02
+    b.contact += 0.048
+  }
+  for (let i = 1; i < 5; i++)
+    for (const g of tracks[i]) {
+      if (g.key.black) continue
+      for (let j = 0; j < 5; j++) {
+        if (j > 0 && j <= i) continue
+        const track = tracks[j]
+        for (let k = Math.max(0, upperBound(track, g.contact, (b) => b.contact) - 1); k < track.length; k++) {
+          const a = track[k]
+          if (a.contact >= g.lift) break
+          if (
+            a.key.black &&
+            Math.min(a.lift, g.lift) - Math.max(a.contact, g.contact) > (j === 0 ? 0.02 : 0.04)
+          )
+            g.deep = true
+        }
+      }
+    }
+  return { side, scale, anchors, tracks, controls: [] }
 }
 
 function upperBound<T>(array: T[], t: number, when: (element: T) => number) {
-  let lo = 0, hi = array.length
+  let lo = 0,
+    hi = array.length
   while (lo < hi) {
     const mid = (lo + hi) >> 1
     if (when(array[mid]) <= t) lo = mid + 1
@@ -66,128 +174,142 @@ function upperBound<T>(array: T[], t: number, when: (element: T) => number) {
   return lo
 }
 
-function smoothStep(t: number) {
-  t = Math.max(0, Math.min(1, t))
-  return t * t * t * (10 + t * (-15 + 6 * t))
+function seed(m: HandMotion, t: number) {
+  const a = m.anchors,
+    i = upperBound(a, t, (e) => e.time)
+  if (!i || i === a.length) return neutral(a[Math.max(0, i - 1)], m.side, m.scale)
+  const p = a[i - 1],
+    n = a[i]
+  const move = clamp(0.14 + Math.abs(n.x - p.x) * 0.0008, 0.14, 0.42)
+  const u = smooth((t - Math.max(p.time, n.time - move)) / Math.min(n.time - p.time, move))
+  return neutral({ x: mix(p.x, n.x, u), z: mix(p.z, n.z, u) }, m.side, m.scale)
 }
 
-function wristAt(anchors: Anchor[], t: number): Wrist {
-  const index = upperBound(anchors, t + .045, a => a.time)
-  if (index === 0) return anchors[0]
-  if (index === anchors.length) return anchors[index - 1]
-  const a = anchors[index - 1], b = anchors[index]
-  const end = b.time - .045
-  const start = Math.max(a.time - .045, Math.min(end - .015, Math.max(a.time + .04, end - .10)))
-  const f = smoothStep((t - start) / (end - start))
-  return { x: mix(a.x, b.x, f), z: mix(a.z, b.z, f) }
+export function priorAt(m: HandMotion, t: number) {
+  const q = seed(m, t)
+  const a = closest(m.tracks[0], t),
+    b = closest(m.tracks[4], t)
+  if (a && b) {
+    const dt = Math.max(a.contact - t, t - a.lift, b.contact - t, t - b.lift, 0)
+    const span = Math.abs(a.key.x - b.key.x) / m.scale
+    const u = smooth((span - 122) / 38) * (1 - smooth(dt / 0.16))
+    if (u > 0) {
+      q[0] = mix(q[0], (a.key.x + b.key.x) / 2 + 4 * sign(m.side), u)
+      q[1] = mix(q[1], 61 * m.scale, u)
+      q[2] = mix(q[2], m.scale * 70 + (a.key.black ? -59 : 0), u)
+      const spread = [-7, -7, 11, 34, 17, 22, -18, 8, 8, 35, 18, 8, 5, 40, 22, 7, -4, 40, 20, 12, -15, 14, 9]
+      for (let k = 3; k < 26; k++) q[k] = mix(q[k], spread[k - 3] * rad, u)
+      // A black-key octave with a wide index-to-little span needs
+      // pronation and a straighter little finger before the descent.
+      const index = closest(m.tracks[1], t)
+      if (a.key.black && b.key.black && index?.key.black) {
+        const d = Math.max(dt, index.contact - t, t - index.lift)
+        const wide = smooth((Math.abs(index.key.x - b.key.x) / m.scale - 90) / 12) * (1 - smooth(d / 0.13)) * u
+        q[0] = mix(q[0], (a.key.x + b.key.x) / 2 + 34 * sign(m.side), wide)
+        q[1] = mix(q[1], 36 * m.scale, wide)
+        q[2] = mix(q[2], 8, wide)
+        const reach = [-18, 3, 1, 31, 8, 9, -8, 22, 15, 0, 64, 0, 7, 35, 22, 0, 7, 35, 22, 0, -15, 0, 0, 9]
+        for (let k = 3; k < 27; k++) q[k] = mix(q[k], reach[k - 3] * rad, wide)
+      }
+    }
+  }
+  return q
+}
+export function closest(track: Gesture[], t: number) {
+  const i = upperBound(track, t, (g) => g.contact)
+  const a = track[i - 1],
+    b = track[i]
+  return b && (!a || b.contact - t < t - a.lift) ? b : a
 }
 
-function goal(a: Gesture | undefined, b: Gesture | undefined, t: number, rest: Point): Point {
-  if (a && t <= a.lift) {
-    const depth = Math.min(1, (t - a.contact) / a.stroke, (a.lift - t) / RELEASE)
-    return { ...a.note.target, y: a.surface - depth * a.travel }
+// A constant velocity through the two sensing levels, with eased entry
+// to the hold and release. Continue smoothly into the free-flight arc.
+export function targetAt(g: Gesture, t: number, z: number) {
+  const travel = travelAt(g.key, z)
+  const dt = t - g.contact,
+    remain = g.lift - t
+  const approach = dt < 0
+  const flight = Math.max(0, -dt, -remain)
+  const stroke = approach ? g.stroke : g.release
+  if (flight > 0) {
+    const h = 17 - g.key.top,
+      duration = Math.min(0.076, (2.4 * h * stroke) / travel)
+    const u = clamp(flight / duration, 0, 1)
+    const rise = h * smooth(u) + (travel / stroke) * duration * u * (1 - u) ** 2
+    return { y: g.surface + rise, weight: 1 - smooth(u) }
   }
-  // Release vertically, move over the black keys and settle vertically.
-  const gap = a && b ? Math.max(.001, b.contact - a.lift) : Infinity
-  const up = Math.min(.038, gap * .28)
-  const move = Math.min(.11, gap * .44)
-  const blend = (g: Gesture | undefined, elapsed: number, origin: Point) => {
-    if (!g || elapsed >= up + move) return origin
-    const amount = smooth((elapsed - up) / move)
-    return {
-      x: mix(g.note.target.x, origin.x, amount),
-      y: mix(g.surface, origin.y, smooth(elapsed / up)),
-      z: mix(g.note.target.z, origin.z, amount),
-    }
-  }
-  const between = blend(a, a ? t - a.lift : Infinity, rest)
-  return blend(b, b ? b.contact - t : Infinity, between)
+  const depth = (u: number) => (u <= 0.7 ? u : u < 1.26 ? 0.98 - (1.26 - u) ** 2 / 1.12 : 0.98)
+  return { y: g.surface - travel * Math.min(depth(dt / g.stroke), depth(remain / g.release)), weight: 1 }
 }
 
-// A raised finger can swing aside while its neighbor plays. Project the
-// lateral angles toward finger order, distributing the adjustment between
-// the free digits. No point at or below the tops of the sharps can swing.
-function separate(chains: Chain[], side: Side, scale: number, restTimes: number[], wrist: Wrist) {
-  const yaw = chains.map(c => c.yaw)
-  const free = chains.map((c, i) => {
-    const height = c.points[3].y - padRadius(i + 1, scale)
-    return smooth(Math.min(restTimes[i] / .075, (height - 12) / 5))
-  })
-  for (let pass = 0; pass < 3; pass++) {
-    for (let i = 1; i < chains.length; i++) {
-      const gap = i === 1 ? 18 : 0
-      const violation = yaw[i - 1] + gap - yaw[i]
-      if (violation <= 0) continue
-      const amount = violation / Math.max(1, free[i - 1] + free[i])
-      yaw[i - 1] = Math.max(yawLimit(i, -1), yaw[i - 1] - free[i - 1] * amount)
-      yaw[i] = Math.min(yawLimit(i + 1, 1), yaw[i] + free[i] * amount)
-    }
-  }
-  chains.forEach((chain, i) => {
-    if (chain.yaw === yaw[i]) return
-    const root = chain.points[0]
-    const delta = sign(side) * (yaw[i] - chain.yaw) * Math.PI / 180
-    const c = Math.cos(delta), s = Math.sin(delta)
-    for (let j = 1; j <= 3; j++) {
-      const p = chain.points[j], x = p.x - root.x, z = p.z - root.z
-      p.x = root.x + x*c - z*s
-      p.z = root.z + x*s + z*c
-    }
-    chain.yaw = yaw[i]
-  })
-  for (let i = 0; i < chains.length; i++) {
-    if (restTimes[i] < .075) continue
-    const chain = chains[i]
-    const lift = 16 * smooth(Math.min(restTimes[i] / .16, 1))
-    if (!lift) continue
-    const tip = chain.points[3]
-    chains[i] = solveDigit(wrist, side, i + 1, { ...tip, y: tip.y + lift }, scale)
-  }
+// Interpolate generalized coordinates with a uniform cubic B-spline.
+// Each pose is reconstructed with the same FK used by the optimizer.
+export function interpolate(m: HandMotion, t: number) {
+  const s = clamp(t * RATE + PRE, 1, m.controls.length - 2.00001)
+  const i = Math.floor(s),
+    u = s - i,
+    v = 1 - u
+  const a = (v * v * v) / 6,
+    b = (4 - 6 * u * u + 3 * u * u * u) / 6,
+    c = (4 - 6 * v * v + 3 * v * v * v) / 6,
+    d = (u * u * u) / 6
+  const q = new Float64Array(DOF),
+    ctrl = m.controls
+  for (let k = 0; k < DOF; k++)
+    q[k] = a * ctrl[i - 1][k] + b * ctrl[i][k] + c * ctrl[i + 1][k] + d * ctrl[i + 2][k]
+  return q
 }
 
-export function poseAt(motion: HandMotion, t: number): HandPose {
-  const { side, scale, tracks, anchors } = motion
-  const wrist = { ...wristAt(anchors, t) }
-  const steps = tracks.map(track => {
-    const i = upperBound(track, t, g => g.contact)
-    return { previous: track[i - 1], next: track[i] }
-  })
-  const restTimes = steps.map(({ previous, next }) =>
-    Math.min(t - (previous?.lift ?? -Infinity), (next?.contact ?? Infinity) - t))
-  // Move an idle hand clear of the other thumb. Fade the correction
-  // out before the next approach so a held pad stays on its target.
-  if (motion.opposite.length) {
-    const gap = sign(side) * (wrist.x - wristAt(motion.opposite, t).x)
-    const clearance = 160 * scale - gap
-    if (clearance > 0) wrist.x += sign(side) * clearance * smooth(Math.min(...restTimes) / .14)
+export function poseAt(m: HandMotion, t: number): HandPose {
+  const rig = new Rig(m.side, m.scale)
+  if (m.frames) {
+    const f = clamp(t * HZ - m.firstFrame!, 0, m.frames.length / DOF - 1)
+    const a = DOF * Math.floor(f),
+      u = f - Math.floor(f)
+    const q = m.frames.slice(a, a + DOF)
+    if (u > 0) for (let k = 0; k < DOF; k++) q[k] = mix(q[k], m.frames[a + DOF + k], u)
+    return rig.pose(q)
   }
-  const chains = steps.map(({ previous, next }, i) => {
-    const rest = hover(wrist, side, i + 1, scale)
-    const target = goal(previous, next, t, rest)
-    const pose = solveDigit(wrist, side, i + 1, target, scale)
-    // Let go if the wrist is leaving a held note's workspace. Retract
-    // before the pad can skid onto an adjacent key.
-    const tip = pose.points[3]
-    const slip = Math.max(Math.hypot(tip.x - target.x, tip.z - target.z), target.y - tip.y)
-    const clearance = padRadius(i + 1, scale) + 16
-    if (slip > 1) {
-      const lift = smooth((slip - 1) / 5)
-      const retract = smooth((slip - 5) / 8)
-      return solveDigit(wrist, side, i + 1, {
-        x: mix(target.x, rest.x, retract),
-        y: mix(target.y, clearance, lift),
-        z: mix(target.z, rest.z, retract),
-      }, scale)
+  const q = interpolate(m, t)
+  rig.root(q)
+  const jac = new Float64Array(4)
+  for (let i = 0; i < 5; i++) {
+    const g = closest(m.tracks[i], t)
+    if (!g || t < g.contact - 0.1 || t > g.lift + 0.1) continue
+    let tip = rig.digit(q, i)
+    const goal = targetAt(g, t, tip.z)
+    if (!goal.weight) continue
+    const goalWeight = goal.weight
+    const origin = tip.y
+    for (let pass = 0; pass < 4; pass++) {
+      const e = mix(origin, targetAt(g, t, tip.z).y, goalWeight) - tip.y
+      if (Math.abs(e) < 1e-5) break
+      let norm = 2
+      for (let j = 0; j < 4; j++) {
+        const k = 6 + 4 * i + j,
+          [min, hi] = limits[k - 3],
+          lo = k === 8 ? 0 : k === 6 ? -33 * rad : min
+        const d = rig.gradient(k, tip, 0, 1, 0)
+        jac[j] = d * smooth((d * e < 0 ? q[k] - lo : hi - q[k]) / 0.04)
+        norm += jac[j] * d
+      }
+      for (let j = 0; j < 4; j++) {
+        const k = 6 + 4 * i + j,
+          [min, hi] = limits[k - 3],
+          lo = k === 8 ? 0 : k === 6 ? -33 * rad : min
+        q[k] = clamp(q[k] + (jac[j] * e) / norm, lo, hi)
+      }
+      tip = rig.digit(q, i)
     }
-    return pose
-  })
-  separate(chains, side, scale, restTimes, wrist)
-  return { side, wrist, scale, chains }
+  }
+  return rig.pose(q)
 }
 
 export function padsOf(pose: HandPose): Pad[] {
   return pose.chains.map((chain, i) => ({
-    side: pose.side, finger: i + 1, point: chain.points[3], radius: padRadius(i + 1, pose.scale),
+    side: pose.side,
+    finger: i + 1,
+    point: chain.points[3],
+    radius: padRadius(i + 1, pose.scale),
   }))
 }
-

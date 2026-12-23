@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { simulate } from '../src/engine/simulate.ts'
-import { STRIDE, valueAt } from '../src/engine/stress.ts'
+import { plan } from '../src/engine/planner.ts'
 import { defaults, type Side } from '../src/engine/types.ts'
 
 type Passage = {
@@ -11,6 +11,15 @@ type Passage = {
   side: Side
   fingers: number[]
 }
+
+test('legacy wrist travel weights cannot affect fingering search', () => {
+  const score = scoreFromNotes('wrist travel is not a cost', 120, [60, 67, 64].map((pitch, i) => ({
+    pitch, start: i * .3, end: i * .3 + .2, velocity: 70,
+  })))
+  const settings = { ...defaults, travelWeight: 0 }
+  const legacySettings = { ...settings, travelWeight: 100000 }
+  assert.deepEqual(plan(score.notes, settings), plan(score.notes, legacySettings))
+})
 
 const cRightUp = [60, 62, 64, 65, 67, 69, 71, 72]
 const cRightDown = [72, 71, 69, 67, 65, 64, 62, 60]
@@ -53,13 +62,7 @@ for (const passage of passages) test(passage.name + ' matches a canonical profes
   assert.deepEqual(result.strikes.map(n => n.finger), passage.fingers)
   assert.equal(result.quality.extra.length, 0)
   assert.equal(result.quality.matched, passage.pitches.length)
-  assert.ok(result.measures.overlaps.length <= 5)
-
-  let maxAcceleration = 0
-  for (let frame = 0; frame < result.measures.acceleration.length / STRIDE; frame++) {
-    for (let part = 0; part < STRIDE; part++) {
-      maxAcceleration = Math.max(maxAcceleration, valueAt(result.measures, 'acceleration', frame, part))
-    }
-  }
-  assert.ok(maxAcceleration < 5000, `${passage.name}: acceleration ${maxAcceleration.toFixed(1)} m/s²`)
+  assert.equal(result.measures.overlaps.length, 0)
+  assert.ok(result.viability.accelerationBounded, JSON.stringify(result.viability.peaks))
+  assert.equal(result.viability.invalidCoordinates, 0)
 })

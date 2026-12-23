@@ -1,0 +1,65 @@
+{
+  "piece": "etude.mid",
+  "settings": {
+    "mode": "both",
+    "scale": 1.06,
+    "travelWeight": 1
+  },
+  "samplesPerSecond": 360,
+  "handModel": "MyoSim 0.2.5 / MyoHand (kinematics)",
+  "motion": {
+    "motionPassed": true,
+    "attacksMatched": true,
+    "passed": true,
+    "collisionFree": true,
+    "accelerationBounded": true,
+    "angular": {
+      "finger": 966.1982038817819,
+      "wrist": 167.38357550084382,
+      "fingerLimit": 1000,
+      "wristLimit": 350
+    },
+    "angularViolations": 0,
+    "invalidCoordinates": 0,
+    "collisionFrames": 0,
+    "maxCollision": 0,
+    "accelerationFrames": 0,
+    "peaks": {
+      "digit": {
+        "value": 77.41512298583984,
+        "part": 19,
+        "frame": 4363,
+        "seconds": 12.119444444444444
+      },
+      "palm": {
+        "value": 27.804929733276367,
+        "part": 32,
+        "frame": 4370,
+        "seconds": 12.13888888888889
+      },
+      "wrist": {
+        "value": 19.050434112548828,
+        "part": 16,
+        "frame": 876,
+        "seconds": 2.433333333333333
+      }
+    },
+    "bounds": {
+      "digit": 80,
+      "palm": 30,
+      "wrist": 25
+    },
+    "maxAcceleration": 77.41512298583984,
+    "overlaps": []
+  },
+  "midi": {
+    "matched": 89,
+    "timing": 0.002373316157347227,
+    "sounding": 9.001189926729428,
+    "duration": 9.001189926729428,
+    "velocity": 0.07865168539325842,
+    "inputs": 89,
+    "extra": [],
+    "missed": []
+  }
+}

@@ -1,18 +1,33 @@
-import { padRadius } from './hand.ts'
-import { surfaceAt, travelAt } from './keyboard.ts'
+import { linkRadius, PARTS, vector } from './hand.ts'
+import { capsuleContacts, travelAt, type Key, type KeyBody } from './keyboard.ts'
 import type { HandPose } from './motion.ts'
-import { clamp } from './types.ts'
+import { clamp, sign } from './types.ts'
 import type { Point } from './types.ts'
 
-// Closest approach of two finite line segments. Clamping one parameter
-// can move the closest point on the other segment to an endpoint.
-export function segmentDistance(a: Point, b: Point, c: Point, d: Point) {
-  const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z
-  const vx = d.x - c.x, vy = d.y - c.y, vz = d.z - c.z
-  const wx = a.x - c.x, wy = a.y - c.y, wz = a.z - c.z
-  const uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz
+export { PARTS }
+export const PALM = 15,
+  WRIST = 16
+export type Capsule = { id: number; a: Point; b: Point; r: number }
+export type Pair = { s: number; t: number; x: number; y: number; z: number }
+const pair: Pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
+
+// Closest approach of two finite line segments. Save the two line
+// parameters for the gradients of the separation constraint.
+export function segmentDistance(a: Point, b: Point, c: Point, d: Point, out = pair) {
+  const ux = b.x - a.x,
+    uy = b.y - a.y,
+    uz = b.z - a.z
+  const vx = d.x - c.x,
+    vy = d.y - c.y,
+    vz = d.z - c.z
+  const wx = a.x - c.x,
+    wy = a.y - c.y,
+    wz = a.z - c.z
+  const uu = ux * ux + uy * uy + uz * uz,
+    vv = vx * vx + vy * vy + vz * vz
   const uv = ux * vx + uy * vy + uz * vz
-  const uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz
+  const uw = ux * wx + uy * wy + uz * wz,
+    vw = vx * wx + vy * wy + vz * wz
   const det = uu * vv - uv * uv
   let s = det > 1e-10 ? clamp((uv * vw - vv * uw) / det, 0, 1) : 0
   let t = vv ? (uv * s + vw) / vv : 0
@@ -20,85 +35,133 @@ export function segmentDistance(a: Point, b: Point, c: Point, d: Point) {
     t = clamp(t, 0, 1)
     s = uu ? clamp((uv * t - uw) / uu, 0, 1) : 0
   }
-  return Math.sqrt((wx + ux * s - vx * t) ** 2 + (wy + uy * s - vy * t) ** 2 + (wz + uz * s - vz * t) ** 2)
+  out.s = s
+  out.t = t
+  out.x = wx + ux * s - vx * t
+  out.y = wy + uy * s - vy * t
+  out.z = wz + uz * s - vz * t
+  return Math.sqrt(out.x * out.x + out.y * out.y + out.z * out.z)
 }
 
-export const PARTS = 17 // 5 × 3 links, palm, wrist
-export const PALM = 15, WRIST = 16
-interface Capsule {
-  id: number
-  a: Point
-  b: Point
-  r: number
-  x0: number; x1: number; y0: number; y1: number; z0: number; z1: number
+// The rigid capsules supplied by MyoHand overlap at the soft webbing.
+// Fit widths to the fixed knuckle gaps, using the same radii for rendering.
+export const radius = (i: number, j: number, scale: number) =>
+  Math.min(linkRadius(i + 1, j, scale), (i && j < 2 ? 7.35 : 10) * scale)
+export const palmLines = [
+  [-12, 0, -13, -6, 6, -71, 12],
+  [3, 0, -13, 10, 10, -69, 12],
+  [17, 0, -13, 24, 9, -65, 12],
+  [27, 0, -13, 34, 5, -56, 10],
+  [-16, 0, 2, 16, 0, 2, 14],
+]
+export function palmPoint(p: Point, pose: HandPose, line: number[], offset: number) {
+  const w = pose.wrist,
+    m = pose.palm,
+    scale = pose.scale
+  const x = line[offset],
+    y = line[offset + 1],
+    z = line[offset + 2]
+  p.x = w.x + scale * (m ? m[0] * x + m[1] * y + m[2] * z : sign(pose.side) * (x - 18))
+  p.y = (w.y ?? 48 * scale) + scale * (m ? m[3] * x + m[4] * y + m[5] * z : y)
+  p.z = w.z + scale * (m ? m[6] * x + m[7] * y + m[8] * z : z + 78)
 }
-
-function capsule(id: number, a: Point, b: Point, r: number): Capsule {
-  return { id, a, b, r,
-    x0: Math.min(a.x, b.x) - r, x1: Math.max(a.x, b.x) + r,
-    y0: Math.min(a.y, b.y) - r, y1: Math.max(a.y, b.y) + r,
-    z0: Math.min(a.z, b.z) - r, z1: Math.max(a.z, b.z) + r }
-}
-
-function proxies(poses: HandPose[]) {
+export function bodiesFor(pose: HandPose) {
   const bodies: Capsule[] = []
-  for (const { scale, wrist, chains, side } of poses) {
-    const base = side === 'left' ? 0 : PARTS
-    for (let i = 0; i < chains.length; i++) {
-      const points = chains[i].points
-      for (let j = 0; j < 3; j++) {
-        const radius = padRadius(i + 1, scale) * [1.12, 1.01, 1][j]
-        bodies.push(capsule(base + i * 3 + j, points[j], points[j + 1], radius))
-      }
-    }
-    const p = (x: number, z: number) => ({ x: wrist.x + x * scale, y: 43 * scale, z: wrist.z + z * scale })
-    for (const x of [-21, 0, 21])
-      bodies.push(capsule(base + PALM, p(x, 15), p(x * .8, 59), 14 * scale))
-    bodies.push(capsule(base + WRIST, p(-15, 80), p(15, 80), 14 * scale))
+  const base = pose.side === 'left' ? 0 : PARTS
+  for (let i = 0; i < 5; i++) {
+    const p = pose.chains[i].points
+    for (let j = 0; j < 3; j++)
+      bodies.push({ id: base + i * 3 + j, a: p[j], b: p[j + 1], r: radius(i, j, pose.scale) })
+  }
+  for (const line of palmLines) {
+    const a = vector(),
+      b = vector()
+    palmPoint(a, pose, line, 0)
+    palmPoint(b, pose, line, 3)
+    bodies.push({ id: base + (line[2] > 0 ? WRIST : PALM), a, b, r: line[6] * pose.scale })
   }
   return bodies
 }
 
-function connected(a: number, b: number) {
-  if (Math.floor(a / PARTS) !== Math.floor(b / PARTS)) return false
-  a %= PARTS
-  b %= PARTS
-  if (a >= PALM && b >= PALM) return true
-  if (b === PALM) return a % 3 === 0 // metacarpal or proximal link attached to palm
-  return Math.floor(a / 3) === Math.floor(b / 3) && Math.abs(a - b) <= 1
+export function keyBodiesOf(pose: HandPose): KeyBody[] {
+  return bodiesFor(pose).map(body => ({
+    ...body, side: pose.side, finger: body.id % PARTS < PALM ? Math.floor(body.id % PARTS / 3) + 1 : 0,
+  }))
 }
 
-// Test the moving top underneath each link, using the keyboard's own
-// vertical pad-contact convention. Ordinary displacement is not penetration.
-function belowSurface(body: Capsule, depths: Float32Array, record: (a: number, b: number, mm: number) => void) {
-  if (body.y0 >= 12 || body.z0 > 0) return
-  const { a, b, r, id } = body
-  const count = Math.ceil(Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z)) / 4) + 1
-  for (let i = 0; i <= count; i++) {
-    const t = i / count, bottom = a.y + (b.y - a.y) * t - r
-    if (bottom >= 12) continue
-    const z = a.z + (b.z - a.z) * t
-    const key = surfaceAt(a.x + (b.x - a.x) * t, z)
-    if (!key) continue
-    const overlap = key.top - depths[key.pitch - 21] * travelAt(key, z) - bottom
-    if (overlap > .01) record(id, -key.pitch, overlap)
-  }
+function connected(i: number, j: number) {
+  if (i >= PALM) return true
+  if (j === PALM) return i % 3 === 0
+  return Math.floor(i / 3) === Math.floor(j / 3) && j - i <= 1
 }
-
-// A negative partner ID denotes a piano key. The 0.01 mm tolerance
-// absorbs floating point noise at a normal surface contact.
-export function collisions(poses: HandPose[], depths: Float32Array,
-  record: (a: number, b: number, mm: number) => void) {
-  const bodies = proxies(poses)
+export function nearPairs(
+  bodies: Capsule[],
+  margin: number,
+  visit: (a: Capsule, b: Capsule, contact: Pair, distance: number, overlap: number) => void,
+) {
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i]
-    belowSurface(a, depths, record)
+    const x0 = Math.min(a.a.x, a.b.x),
+      x1 = Math.max(a.a.x, a.b.x)
+    const z0 = Math.min(a.a.z, a.b.z),
+      z1 = Math.max(a.a.z, a.b.z)
+    const y0 = Math.min(a.a.y, a.b.y),
+      y1 = Math.max(a.a.y, a.b.y)
     for (let j = i + 1; j < bodies.length; j++) {
-      const b = bodies[j]
-      if (a.x0 >= b.x1 || a.x1 <= b.x0 || a.z0 >= b.z1 || a.z1 <= b.z0 ||
-          a.y0 >= b.y1 || a.y1 <= b.y0 || connected(a.id, b.id)) continue
-      const overlap = a.r + b.r - segmentDistance(a.a, a.b, b.a, b.b)
-      if (overlap > .01) record(a.id, b.id, overlap)
+      const b = bodies[j],
+        sum = a.r + b.r + margin
+      if (
+        x1 + sum <= Math.min(b.a.x, b.b.x) ||
+        x0 - sum >= Math.max(b.a.x, b.b.x) ||
+        z1 + sum <= Math.min(b.a.z, b.b.z) ||
+        z0 - sum >= Math.max(b.a.z, b.b.z) ||
+        y1 + sum <= Math.min(b.a.y, b.b.y) ||
+        y0 - sum >= Math.max(b.a.y, b.b.y)
+      )
+        continue
+      if (a.id < PARTS === b.id < PARTS && connected(a.id % PARTS, b.id % PARTS)) continue
+      const d = segmentDistance(a.a, a.b, b.a, b.b)
+      if (d < sum) visit(a, b, pair, d, sum - d)
     }
+  }
+}
+// MyoHand's XML excludes the proximal phalanx pairs 2–3, 3–4
+// and 4–5 at their common webbing. The rendered capsules still
+// check those pairs, including the rest of the proximal links.
+export function nativePairs(bodies: Capsule[], visit: Parameters<typeof nearPairs>[2]) {
+  nearPairs(bodies, 0, (a, b, v, d, mm) => {
+    const i = a.id % PARTS
+    if (i >= 3 && i <= 9 && i % 3 === 0 && b.id === a.id + 3) return
+    visit(a, b, v, d, mm)
+  })
+}
+export function collisions(
+  poses: HandPose[],
+  depths: Float32Array,
+  record: (a: number, b: number, mm: number) => void,
+) {
+  const bodies = poses.flatMap(bodiesFor)
+  const check = (a: Capsule, b: Capsule, _: Pair, __: number, mm: number) => {
+    if (mm > 0.01) record(a.id, b.id, mm)
+  }
+  nearPairs(bodies, 0, check)
+  // Native capsule centers are offset from the anatomical landmarks.
+  // Check both the visible hand and the original MyoHand link volumes.
+  nativePairs(
+    poses.flatMap((p) => p.native ?? []),
+    check,
+  )
+  keyPenetrations(bodies, depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
+}
+export function keyPenetrations(
+  bodies: Capsule[],
+  depths: Float32Array,
+  record: (body: Capsule, key: Key, t: number, mm: number) => void,
+) {
+  for (const body of bodies) {
+    capsuleContacts(body.a, body.b, body.r, (key, t, bottom, z) => {
+      const mm = key.top - depths[key.pitch - 21] * travelAt(key, z) - bottom
+      if (mm > 0.01) record(body, key, t, mm)
+    })
   }
 }

@@ -8,7 +8,7 @@ try {
   page.on('console', m => console.log(m.text().slice(0, 360)))
   page.on('pageerror', e => console.error(e.message, e.stack?.slice(0, 250)))
   await page.goto(new URL(process.argv.includes('--piece') ? '../examples/clair-de-lune-claude-debussy.simulated.html' : '../dist/index.html', import.meta.url).href)
-  await page.waitForSelector('#export:enabled', { timeout: 15000 })
+  await page.waitForSelector('#export:enabled', { timeout: 90000 })
   await page.waitForTimeout(200)
   async function snapshot(id) {
     await page.waitForTimeout(250)
@@ -19,18 +19,23 @@ try {
   if (process.argv.includes('--stress')) {
     await page.locator('#show-stress').click()
     await snapshot('stress')
-    await page.locator('#overlap-next').click()
+    if(await page.locator('#overlap-next').isEnabled())await page.locator('#overlap-next').click()
+    else await page.locator('#position').evaluate(el => {el.value = '16.55'; el.dispatchEvent(new Event('input'))})
     await snapshot('overlap')
     await page.locator('#measure-zoom').click()
     await page.setViewportSize({width: 1280, height: 720})
-    const id = await page.locator('#maps path.colliding').first().getAttribute('data-part')
+    const marked = page.locator('#maps path.colliding')
+    const id = await marked.count() ? await marked.first().getAttribute('data-part') : '23'
     await page.selectOption('#part', id)
     await snapshot('joint')
     await page.setViewportSize({width: 390, height: 844})
     await snapshot('mobile-stress')
   } else if (process.argv.includes('--piece')) {
     console.log(await page.locator('#quality').innerText())
-    await page.locator('#position').evaluate(el => {el.value = '68.5'; el.dispatchEvent(new Event('input'))})
+    for (const t of ['16.55','56.75','68.5']) {
+      await page.locator('#position').evaluate((el,time) => {el.value = time; el.dispatchEvent(new Event('input'))}, t)
+      if(t!=='68.5') await snapshot(t)
+    }
     await snapshot('piece')
     await page.locator('#results').click()
     await snapshot('piece-report')

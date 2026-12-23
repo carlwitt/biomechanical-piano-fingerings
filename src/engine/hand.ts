@@ -1,47 +1,28 @@
-import { clamp, distance, sign, smooth } from './types.ts'
+import { anatomy } from './myohand.ts'
+import { clamp, distance, sign } from './types.ts'
 import type { Point, Side, Wrist } from './types.ts'
-import { travelAt } from './keyboard.ts'
-import type { Key } from './keyboard.ts'
 
-// Local right-hand coordinates, mirrored for the left. The wrist frame's
-// x,z origin is under the knuckle arch. Digit indices run from thumb (1) to little (5).
-const rad = Math.PI / 180
-const anatomy = [
-  // base x/y/z, link lengths, pad radius, relaxed tip x, yaw limits
-  [-23, 31, 44, 42, 31, 22, 8.6, -55, -66,  14], // thumb: CMC, MCP, IP
-  [-28, 48,  1, 43, 25, 17, 7.3, -26, -36,  29],
-  [ -8, 51, -3, 46, 28, 18, 7.6,  -3, -28,  29],
-  [ 12, 49,  0, 43, 26, 17, 7.1,  20, -26,  32],
-  [ 31, 43, 10, 34, 20, 15, 6.4,  44, -22,  55],
-]
-export const neutralYaw = (f: number) => [-24, -2, 4, 8, 16][f - 1]
+export const rad = Math.PI / 180
+export const PARTS = 17 // 15 phalangeal regions, palm and wrist
+export const DOF = 27 // xyz of wrist, the 23 MuJoCo coordinates, arm heading
+export const limits = anatomy.limits
+export const padRadius = (f: number, scale: number) => anatomy.radii[f - 1][2] * scale
+export const linkRadius = (f: number, j: number, scale: number) => anatomy.radii[f - 1][j] * scale
+export const neutralYaw = (f: number) => -restAngles[(f - 1) * 4 + 1]
 export function yawLimit(f: number, direction: number) {
-  return anatomy[f - 1][direction < 0 ? 8 : 9]
+  return -limits[4 + (f - 1) * 4][direction < 0 ? 1 : 0] / rad
 }
-export const padRadius = (f: number, scale: number) => anatomy[f - 1][6] * scale
-export const neutralX = (side: Side, f: number, scale: number) => sign(side) * anatomy[f - 1][7] * scale
-export function baseJoint(w: Wrist, side: Side, f: number, scale: number): Point {
-  const d = anatomy[f - 1]
-  return { x: w.x + sign(side) * d[0] * scale, y: d[1] * scale, z: w.z + d[2] * scale }
-}
+const joint = (p: number[]): Point => ({ x: p[0], y: p[1], z: p[2] })
+const segments = anatomy.points.map((points) =>
+  points.map((p, i) => {
+    const b = i === 0 ? [0, 0, 0] : points[i - 1]
+    return joint(p.map((v, k) => v - b[k]))
+  }),
+)
+const lengthsMM = segments.map((points) => points.slice(1).map((v) => Math.hypot(v.x, v.y, v.z)))
 export function lengths(f: number, scale: number) {
-  return anatomy[f - 1].slice(3, 6).map(l => l * scale)
+  return lengthsMM[f - 1].map((n) => n * scale)
 }
-
-// Tabulate the monotone reach of the three links for a coupled distal
-// joint. Inverting it leaves yaw and a single rotation of the whole chain.
-const tables = anatomy.map((d, i) => {
-  const coupling = i === 0 ? .8 : .62
-  const maxBend = i === 0 ? 72 : 105
-  const table = Array.from({ length: maxBend * 4 + 1 }, (_, step) => {
-    const b = step * rad / 4
-    const c = b * (1 + coupling)
-    const forward = d[3] + d[4] * Math.cos(b) + d[5] * Math.cos(c)
-    const drop = d[4] * Math.sin(b) + d[5] * Math.sin(c)
-    return { reach: Math.hypot(forward, drop), angle: Math.atan2(drop, forward) }
-  })
-  return { table, coupling }
-})
 
 export interface Chain {
   points: Point[]
@@ -52,88 +33,198 @@ export interface Chain {
   error: number
 }
 
-export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale: number): Chain {
-  const base = baseJoint(w, side, f, scale)
-  const d = anatomy[f - 1]
-  const { table, coupling } = tables[f - 1]
-  const dx = (target.x - base.x) * sign(side)
-  const dz = base.z - target.z
-  const yaw = clamp(Math.atan2(dx, dz), d[8] * rad, d[9] * rad)
-  const forward = Math.max(0, dx * Math.sin(yaw) + dz * Math.cos(yaw))
-  const down = base.y - target.y
-  const reach = Math.hypot(forward, down) / scale
-  let lo = 0, hi = table.length - 1
-  while (hi > lo + 1) {
-    const mid = (lo + hi) >> 1
-    if (table[mid].reach > reach) lo = mid
-    else hi = mid
+const restAngles = [2, -24, 7, -7, 8, 8, 33, 18, 9, 5, 35, 18, 10, 0, 37, 19, 6, -7, 30, 17]
+export function neutral(w: Wrist, side: Side, scale: number) {
+  const q = new Float64Array(DOF)
+  q[0] = w.x - sign(side) * 18 * scale
+  q[1] = 48 * scale
+  q[2] = w.z + 78 * scale
+  for (let k = 0; k < restAngles.length; k++) q[6 + k] = restAngles[k] * rad
+  return q
+}
+
+export function vector() {
+  return { x: 0, y: 0, z: 0 }
+}
+const axes = anatomy.axes.map(joint)
+const nails = anatomy.nails.map((n) => joint(n.offset))
+const capsules = anatomy.capsules.map((pair) => pair.map(joint))
+export type NativeLink = { a: Point; b: Point; r: number; id: number }
+type Row = Float64Array
+function transform(out: Point, from: Point, m: Row, p: Point, scale: number) {
+  out.x = from.x + scale * (m[0] * p.x + m[1] * p.y + m[2] * p.z)
+  out.y = from.y + scale * (m[3] * p.x + m[4] * p.y + m[5] * p.z)
+  out.z = from.z + scale * (m[6] * p.x + m[7] * p.y + m[8] * p.z)
+}
+
+// Post-multiply by the local hinge rotation and save the current axis
+// for the geometric Jacobian. Under a reflection axes are pseudovectors.
+function turn(m: Row, k: number, q: number, axis: Point, dir: number) {
+  const { x, y, z } = axes[k - 3]
+  const c = Math.cos(q),
+    s = Math.sin(q),
+    v = 1 - c
+  const xx = c + x * x * v,
+    xy = x * y * v,
+    xz = x * z * v
+  const yy = c + y * y * v,
+    yz = y * z * v,
+    zz = c + z * z * v
+  for (let j = 0; j < 9; j += 3) {
+    const a = m[j],
+      b = m[j + 1],
+      d = m[j + 2]
+    const projection = dir * (a * x + b * y + d * z)
+    if (!j) axis.x = projection
+    else if (j === 3) axis.y = projection
+    else axis.z = projection
+    m[j] = a * xx + b * (xy + z * s) + d * (xz - y * s)
+    m[j + 1] = a * (xy - z * s) + b * yy + d * (yz + x * s)
+    m[j + 2] = a * (xz + y * s) + b * (yz - x * s) + d * zz
   }
-  const a = table[lo], b = table[hi]
-  const fraction = clamp((a.reach - reach) / (a.reach - b.reach), 0, 1)
-  const bend = (lo + fraction) * rad / 4
-  const distal = bend * coupling
-  const flex = clamp(Math.atan2(down, forward) - (a.angle + fraction * (b.angle - a.angle)), -34 * rad, 90 * rad)
-  const points = [base]
-  for (const [i, angle] of [flex, flex + bend, flex + bend + distal].entries()) {
-    const start = points[i]
-    const len = d[3 + i] * scale
-    const run = len * Math.cos(angle)
-    points.push({ x: start.x + sign(side) * run * Math.sin(yaw),
-      y: start.y - len * Math.sin(angle), z: start.z - run * Math.cos(yaw) })
+}
+
+// A reusable instance lets the trajectory solver evaluate many candidate
+// poses without allocating a scene graph for every iteration.
+export class Rig {
+  side: Side
+  dir: number
+  scale: number
+  wrist = vector()
+  palm = new Float64Array(9)
+  private basis = new Float64Array(9)
+  axes = Array.from({ length: DOF }, vector)
+  origins: Point[]
+  native: NativeLink[]
+  points = Array.from({ length: 5 }, () => Array.from({ length: 4 }, vector))
+
+  constructor(side: Side, scale: number) {
+    this.side = side
+    this.scale = scale
+    this.dir = sign(side)
+    this.native = capsules.map((_, k) => ({
+      a: vector(),
+      b: vector(),
+      r: linkRadius(1 + Math.floor(k / 3), k % 3, scale),
+      id: k + (side === 'left' ? 0 : PARTS),
+    }))
+    // Bound each distal ellipsoid by its circumscribed sphere for
+    // conservative clearance between digits, apart from the pad sensor.
+    anatomy.nails.forEach((n, i) => {
+      const center = vector()
+      this.native.push({ a: center, b: center, r: n.bound * scale, id: this.native[i * 3 + 2].id })
+    })
+    this.origins = Array.from({ length: DOF }, (_, k) =>
+      k < 6 || k === 26 ? this.wrist : this.points[(k - 6) >> 2][Math.max(0, ((k - 6) % 4) - 1)],
+    )
   }
-  // The thumb bends in an opposed plane. Rotate its intermediate
-  // joints about the base-to-tip chord, preserving link lengths, bend
-  // angles and the solved pad trajectory.
-  if (f === 1) {
-    const tip = points[3], span = distance(base, tip)
-    const x = (tip.x - base.x) / span, y = (tip.y - base.y) / span, z = (tip.z - base.z) / span
-    // Let the thumb roll toward vertical as it settles onto a key.
-    const opposition = (42 - 14 * smooth((17 + d[6] * scale - tip.y) / 17)) * rad
-    const c = Math.cos(opposition), s = -sign(side) * Math.sin(opposition)
-    for (let j = 1; j <= 2; j++) {
-      const px = points[j].x - base.x, py = points[j].y - base.y, pz = points[j].z - base.z
-      const dot = (px*x + py*y + pz*z) * (1 - c)
-      points[j] = {
-        x: base.x + px*c + (y*pz - z*py)*s + dot*x,
-        y: base.y + py*c + (z*px - x*pz)*s + dot*y,
-        z: base.z + pz*c + (x*py - y*px)*s + dot*z,
+  root(q: Row) {
+    this.wrist.x = q[0]
+    this.wrist.y = q[1]
+    this.wrist.z = q[2]
+    const m = this.palm
+    m.fill(0)
+    const yaw = q[26] || 0,
+      c = Math.cos(yaw),
+      s = Math.sin(yaw)
+    m[0] = this.dir * c
+    m[2] = this.dir * s
+    m[4] = 1
+    m[6] = -s
+    m[8] = c
+    this.axes[26].y = this.dir
+    for (let k = 3; k < 6; k++) turn(m, k, q[k], this.axes[k], this.dir)
+  }
+  digit(q: Row, i: number, native = false) {
+    const m = this.basis,
+      points = this.points[i],
+      links = segments[i]
+    m.set(this.palm)
+    transform(points[0], this.wrist, m, links[0], this.scale)
+    for (let j = 0; j < 4; j++) {
+      const k = 6 + 4 * i + j
+      turn(m, k, q[k], this.axes[k], this.dir)
+      if (j) transform(points[j], points[j - 1], m, links[j], this.scale)
+      if (j && native) {
+        const index = i * 3 + j - 1,
+          body = this.native[index],
+          endpoints = capsules[index]
+        transform(body.a, points[j - 1], m, endpoints[0], this.scale)
+        transform(body.b, points[j - 1], m, endpoints[1], this.scale)
+        if (j === 3) transform(this.native[15 + i].a, points[2], m, nails[i], this.scale)
       }
     }
+    return points[3]
   }
-  return { points, yaw: yaw / rad, flex: flex / rad, bend: bend / rad, distal: distal / rad,
-    error: distance(points[3], target) }
+  evaluate(q: Row, native = false) {
+    this.root(q)
+    for (let i = 0; i < 5; i++) this.digit(q, i, native)
+    return this
+  }
+  chain(q: Row, i: number): Chain {
+    const k = 6 + 4 * i
+    return {
+      points: this.points[i],
+      yaw: -q[k + 1] / rad,
+      flex: q[k] / rad,
+      bend: q[k + 2] / rad,
+      distal: q[k + 3] / rad,
+      error: 0,
+    }
+  }
+  pose(q: Row) {
+    this.evaluate(q, true)
+    return {
+      native: this.native,
+      side: this.side,
+      scale: this.scale,
+      wrist: this.wrist,
+      palm: this.palm,
+      q,
+      chains: this.points.map((_, i) => this.chain(q, i)),
+    }
+  }
+  // Project a single constraint on a point along its normal n. A small
+  // damped inverse is enough for the subsequent nonlinear iterations.
+  gradient(k: number, p: Point, nx: number, ny: number, nz: number) {
+    const a = this.axes[k],
+      b = this.origins[k]
+    const x = p.x - b.x,
+      y = p.y - b.y,
+      z = p.z - b.z
+    return nx * (a.y * z - a.z * y) + ny * (a.z * x - a.x * z) + nz * (a.x * y - a.y * x)
+  }
 }
 
 export function hover(w: Wrist, side: Side, f: number, scale: number): Point {
-  return { x: w.x + neutralX(side, f, scale), y: 17 + padRadius(f, scale),
-    z: w.z - [27, 51, 60, 53, 32][f - 1] * scale }
+  const q = neutral(w, side, scale)
+  return new Rig(side, scale).evaluate(q).points[f - 1][3]
 }
-
-// Place the pad on the playable length of the key. Wide intervals favor
-// the near edge to leave extra room for abduction.
-export function pressTarget(w: Wrist, side: Side, f: number, k: Key, scale: number): Point {
-  const root = baseJoint(w, side, f, scale)
-  const radius = padRadius(f, scale)
-  const deviation = k.x - w.x - neutralX(side, f, scale)
-  const margin = k.black ? 1.5 : 5
-  const x = k.x - clamp(deviation * .25, -margin, margin)
-  const lateral = x - root.x
-  const ideal = [86, 72, 79, 74, 59][f - 1] * scale
-  const drop = root.y - k.top - radius + k.dip
-  const run = Math.sqrt(Math.max((24 * scale) ** 2, ideal * ideal - lateral * lateral - drop * drop))
-  const yawLimit = anatomy[f - 1][lateral * sign(side) < 0 ? 8 : 9]
-  const minRun = Math.abs(lateral / Math.tan(yawLimit * rad))
-  const z = clamp(root.z - Math.max(minRun, run), k.black || w.z < -15 ? -115 : -43, k.black ? -65 : -11)
-  const contactX = !k.black && z <= -55 ? clamp(x, k.tailLeft + 3, k.tailRight - 3) : x
-  return { x: contactX, y: k.top + radius - travelAt(k, z), z }
-}
-
-// Unitless pose regularizer. Error is in mm, angles in degrees. There
-// is a steep penalty for assignments outside the constrained workspace.
-export function postureCost(pose: Chain, f: number) {
-  const thumb = f === 1
-  return 32 * pose.error ** 2 +
-    ((pose.yaw - neutralYaw(f)) / 23) ** 2 +
-    ((pose.bend - (thumb ? 32 : 54)) / 54) ** 2 +
-    ((pose.flex - (thumb ? 7 : 12)) / 50) ** 2
+export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale: number) {
+  const q = neutral(w, side, scale),
+    rig = new Rig(side, scale),
+    i = f - 1
+  rig.root(q)
+  const g = new Float64Array(4)
+  for (let pass = 0; pass < 60; pass++) {
+    const p = rig.digit(q, i)
+    const error = distance(p, target)
+    if (error < 1e-6) break
+    const x = (target.x - p.x) / error,
+      y = (target.y - p.y) / error,
+      z = (target.z - p.z) / error
+    let norm = 12
+    for (let j = 0; j < 4; j++) {
+      const k = 6 + 4 * i + j
+      g[j] = rig.gradient(k, p, x, y, z)
+      norm += g[j] * g[j]
+    }
+    for (let j = 0; j < 4; j++) {
+      const k = 6 + 4 * i + j,
+        [lo, hi] = limits[k - 3]
+      q[k] = clamp(q[k] + clamp((0.65 * g[j] * error) / norm, -0.14, 0.14), lo, hi)
+    }
+  }
+  const error = distance(rig.digit(q, i), target)
+  return { ...rig.chain(q, i), error }
 }

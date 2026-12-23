@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collisions, PALM, PARTS, segmentDistance, WRIST } from '../src/engine/collisions.ts'
+import { collisions, keyPenetrations, PALM, PARTS, segmentDistance, WRIST } from '../src/engine/collisions.ts'
+import { Keyboard } from '../src/engine/keyboard.ts'
 import { examples } from '../src/engine/examples.ts'
-import { hover, neutralYaw, solveDigit, yawLimit } from '../src/engine/hand.ts'
+import { lengths, neutral, neutralYaw, Rig, yawLimit } from '../src/engine/hand.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { poseAt, type HandPose } from '../src/engine/motion.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
@@ -10,10 +11,7 @@ import { largestPart, metrics, rotationScore, STRIDE, StressRecorder, valueAt } 
 import { defaults, type Side } from '../src/engine/types.ts'
 
 function hand(side: Side, x: number, scale = 1): HandPose {
-  const wrist = { x, z: 15 }
-  const chains = Array.from({ length: 5 }, (_, i) =>
-    solveDigit(wrist, side, i + 1, hover(wrist, side, i + 1, scale), scale))
-  return { wrist, chains, scale, side }
+  return new Rig(side, scale).pose(neutral({ x, z: 15 }, side, scale))
 }
 
 const depths = new Float32Array(88)
@@ -26,6 +24,31 @@ test('capsules use finite segments, including parallel and zero-length links', (
   assert.equal(segmentDistance(a, b, point(5, 4), point(6, 4)), 5)
   assert.equal(segmentDistance(a, b, point(1, 0, 4), point(1, 0, 4)), 4)
   assert.equal(segmentDistance(a, a, point(-1, 2), point(4, 2)), 2)
+})
+
+test('right thumb side contact with D5 is detected even when its tip presses C5', () => {
+  const body = {
+    id: PARTS + 2,
+    a: point(123.8496873547897, 11.5206130778436, 8.383159677188187),
+    b: point(108.00992429106128, -2.274166430922138, -5.491866967452392),
+    r: 6.89,
+    side: 'right' as const,
+    finger: 1,
+  }
+  const displaced = new Float32Array(88)
+  displaced[72 - 21] = .94
+  const overlaps = new Map<number, number>()
+  keyPenetrations([body], displaced, (_, key, __, mm) => overlaps.set(key.pitch, mm))
+  assert.ok(overlaps.get(74)! > 2.5)
+  assert.ok(overlaps.get(74)! < 2.9)
+  const board = new Keyboard()
+  board.step([], 0, 1 / HZ, [body])
+  assert.ok(board.depths[74 - 21] > .25)
+  assert.equal(board.owners[74 - 21]?.finger, 1)
+  assert.ok(!board.strikes.some(n => n.pitch === 74))
+  const lowered = { ...body, a: { ...body.a, y: body.a.y - 6 }, b: { ...body.b, y: body.b.y - 6 } }
+  board.step([], 1 / HZ, 1 / HZ, [lowered])
+  assert.ok(board.strikes.some(n => n.pitch === 74 && n.side === 'right' && n.finger === 1))
 })
 
 test('rest is clear on both hands and each bend uses its own signed joint coordinate', () => {
@@ -47,7 +70,7 @@ test('rest is clear on both hands and each bend uses its own signed joint coordi
           if (j) assert.equal(data.rotation[id + j], 0)
         }
       })
-      assert.ok(data.angle[side * PARTS + 3] < 0)
+      assert.ok(data.angle[side * PARTS + 2] < 0)
       assert.equal(data.angle[side * PARTS + WRIST], 0)
     })
   }
@@ -55,7 +78,10 @@ test('rest is clear on both hands and each bend uses its own signed joint coordi
 
 test('stretch responds to straightening and rotation scores use each directional joint limit', () => {
   const pose = hand('right', 40)
-  pose.chains[2] = solveDigit(pose.wrist, 'right', 3, point(32, 51, -200), 1)
+  // Construct an exactly straight chain. Zero hinge angle in MyoHand
+  // still has anatomical offsets between adjacent bone axes.
+  const points = pose.chains[2].points
+  lengths(3, 1).forEach((len, i) => { points[i+1] = { ...points[i], z: points[i].z - len } })
   const recorder = new StressRecorder(1, HZ, 1)
   recorder.sample(0, [pose], depths)
   const id = PARTS + 6
@@ -101,7 +127,7 @@ test('normal white and black key presses stay clear, penetration of a blocked ke
 
 test('inter-hand overlap is symmetric, consecutive frames group into intervals with the true peak', () => {
   const recorder = new StressRecorder(6, HZ, 1)
-  const gaps = [250, 120, 0, 120, 250, 0]
+  const gaps = [250, 95, 0, 95, 250, 0]
   gaps.forEach((gap, i) => recorder.sample(i, [hand('left', 0), hand('right', gap)], depths))
   const { data } = recorder
   assert.deepEqual(data.overlaps.map(o => [o.first, o.peak, o.last]), [[1, 2, 3], [5, 5, 5]])
@@ -112,7 +138,7 @@ test('inter-hand overlap is symmetric, consecutive frames group into intervals w
     assert.ok(a >= 0 && a < PARTS && b >= PARTS)
     assert.equal(valueAt(data, 'collision', i, a), valueAt(data, 'collision', i, b))
     assert.ok(valueAt(data, 'collision', i, a) > 0)
-    if (gap === 0) assert.equal(valueAt(data, 'collision', i, PALM), 28)
+    if (gap === 0) assert.equal(valueAt(data, 'collision', i, PALM), 24)
   })
 })
 

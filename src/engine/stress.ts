@@ -1,5 +1,5 @@
-import { hover, lengths, neutralYaw, solveDigit, yawLimit } from './hand.ts'
-import { collisions, PALM, PARTS, WRIST } from './collisions.ts'
+import { lengths, limits, neutral, neutralYaw, Rig, yawLimit } from './hand.ts'
+import { collisions, palmPoint, PALM, PARTS, WRIST } from './collisions.ts'
 import type { HandPose } from './motion.ts'
 import { clamp, distance } from './types.ts'
 import type { Point } from './types.ts'
@@ -45,12 +45,17 @@ function spans(points: Point[]) {
 }
 function reference(scale: number) {
   const wrist = { x: 0, z: 0 }
-  return Array.from({ length: 5 }, (_, i) => {
-    const target = hover(wrist, 'right', i + 1, scale)
-    const points = solveDigit(wrist, 'right', i + 1, target, scale).points
+  const rig = new Rig('right', scale).evaluate(neutral(wrist, 'right', scale))
+  return rig.points.map((points,i) => {
     const [a, b, c] = lengths(i + 1, scale)
     return { points, relaxed: spans(points), straight: [a + b + c, a + b, b + c] }
   })
+}
+
+export function palmCenter(pose: HandPose) {
+  const center = { x: 0, y: 0, z: 0 }
+  palmPoint(center, pose, [10,4,-35], 0)
+  return center
 }
 
 export class StressRecorder {
@@ -79,13 +84,14 @@ export class StressRecorder {
     const before = this.history[(frame + 1) % 3]
     const { angle, rotation, stretch, acceleration, collision, partner, overlaps } = this.data
     const measurement = frame >= 0 && frame < this.frames
-    for (const { side, chains, wrist } of poses) {
+    for (const pose of poses) {
+      const { side, chains, wrist, q } = pose
       const offset = side === 'left' ? 0 : PARTS
-      // The wrist and palm translate together. Their fixed offsets
-      // disappear in the second derivative.
-      for (const id of [offset + PALM, offset + WRIST]) {
-        now[3 * id] = wrist.x
-        now[3 * id + 2] = wrist.z
+      const palm = palmCenter(pose)
+      now.set([palm.x, palm.y, palm.z, wrist.x, wrist.y ?? 0, wrist.z], 3 * (offset + PALM))
+      if (q && measurement) {
+        angle[base + offset + WRIST] = Math.round(q[5]*1800/Math.PI)
+        rotation[base + offset + WRIST] = Math.round(100*(q[4]/limits[1][q[4]<0?0:1])**2)
       }
       for (let i = 0; i < 5; i++) {
         const chain = chains[i], part = offset + 3 * i
@@ -111,7 +117,10 @@ export class StressRecorder {
         // Adjacent fingers share web stretch. The palm reports the
         // largest spread at the ends of the first links.
         for (let j = 0; j < 3; j++) {
-          const gap = Math.abs(chain.points[j + 1].x - chains[i - 1].points[j + 1].x)
+          const a = chain.points[j+1], b = chains[i-1].points[j+1], m = pose.palm
+          // Measure spread in the moving palm frame. Turning the wrist
+          // by itself should not stretch the web between two fingers.
+          const gap = Math.abs(m ? m[0]*(a.x-b.x) + m[3]*(a.y-b.y) + m[6]*(a.z-b.z) : a.x-b.x)
           const normal = Math.abs(this.ref[i].points[j + 1].x - this.ref[i - 1].points[j + 1].x)
           const spread = Math.round(100 * clamp(gap / Math.max(normal, 1) - 1, 0, 1) ** 2)
           for (const id of [index + j, index + j - 3]) stretch[id] = Math.max(stretch[id], spread)
@@ -120,7 +129,7 @@ export class StressRecorder {
       }
       if (frame > 0) {
         const w = 3 * (offset + WRIST)
-        if (measurement) this.data.travel += Math.hypot(wrist.x - prev[w], wrist.z - prev[w + 2])
+        if (measurement) this.data.travel += Math.hypot(wrist.x - prev[w], (wrist.y ?? 0) - prev[w+1], wrist.z - prev[w + 2])
         for (let part = offset; part < offset + PARTS; part++) {
           const i = part * 3
           const x = now[i] - 2 * prev[i] + before[i]

@@ -1,0 +1,33 @@
+// Stream the exact sampled replay for independent MuJoCo verification.
+import { readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { readMidi } from '../src/engine/midi.ts'
+import { simulate, HZ } from '../src/engine/simulate.ts'
+import { poseAt } from '../src/engine/motion.ts'
+
+const path = process.argv[2]
+const result = simulate(readMidi(readFileSync(path), path))
+const width = 3 + 27 + 5 * 4 * 3
+const batch = new Float64Array(256 * width)
+let offset = 0
+for (const m of result.motions) {
+  for (let f = 0; f < result.depths.length / 88; f++) {
+    const p = poseAt(m, f / HZ)
+    batch[offset++] = f / HZ
+    batch[offset++] = m.side === 'right' ? 1 : -1
+    batch[offset++] = m.scale
+    batch.set(p.q!, offset)
+    offset += 27
+    for (const c of p.chains)
+      for (const point of c.points) {
+        batch[offset++] = point.x
+        batch[offset++] = point.y
+        batch[offset++] = point.z
+      }
+    if (offset === batch.length) {
+      if (!process.stdout.write(Buffer.from(new Uint8Array(batch.buffer)))) await once(process.stdout, 'drain')
+      offset = 0
+    }
+  }
+}
+if (offset) process.stdout.write(Buffer.from(batch.buffer, 0, offset * 8))

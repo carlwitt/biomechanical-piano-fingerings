@@ -1,0 +1,3 @@
+myo-sim==0.2.5
+mujoco==3.17.0
+numpy==2.5.5

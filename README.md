@@ -10,15 +10,34 @@ Open [the standalone app](dist/index.html) in a browser with WebGL 2 and Web Aud
 | --- | --- | --- | --- |
 | [Étude input](examples/etude.mid) | [Open replay](examples/etude.simulated.html) · [Stress video](examples/etude.stress.mp4) · [Piano roll video](examples/etude.simulated.mp4) | [MIDI](examples/etude.simulated.mid) | [CSV](examples/etude.simulated.csv) |
 | [Clair de lune input](examples/clair-de-lune-claude-debussy.mid) | [Open replay](examples/clair-de-lune-claude-debussy.simulated.html) | [MIDI](examples/clair-de-lune-claude-debussy.simulated.mid) | [CSV](examples/clair-de-lune-claude-debussy.simulated.csv) |
+| [Clair de lune, bars 29-30](examples/clair-de-lune-bars-29-30.mid) | [Open replay](examples/clair-de-lune-bars-29-30.simulated.html) | [MIDI](examples/clair-de-lune-bars-29-30.simulated.mid) | [CSV](examples/clair-de-lune-bars-29-30.simulated.csv) |
+
+The bars 29-30 excerpt counts the opening 9/8 measure as bar 1 and covers
+1:39.193-1:45.738 of the supplied MIDI (58 input notes, 6.545 seconds).
+Its input preserves the original tempo, meter and pedal events; notes and
+pedal spans crossing the boundaries are clipped to the excerpt.
+See its [motion and note checks](examples/clair-de-lune-bars-29-30.simulated.checks.json)
+for the current simulation's failures as well as successes.
 
 Each interactive replay embeds its input MIDI and opens in **Hand stress**. The standalone app opens in **Piano roll**. Use **S** to switch views without changing the playback position. Both views work offline and keep the model controls available.
 
 - Drag to orbit, right-drag to pan and scroll to zoom. The camera menu has overhead, side and full keyboard views. **R** resets the view. **F** expands the scene.
 - Scrub in the piano roll or step through attacks with the arrow keys. On long pieces, the narrow slider above the roll seeks through the entire file. **L** loops and **M** mutes. Playback speed leaves the exported timing unchanged.
 - Mint represents the left hand and orange the right. Fingers are numbered from thumb (1) to little finger (5). The skeleton toggle reveals the links underneath the hand shells.
-- Open **Model settings** to solve again for one hand, change the hand scale or adjust the wrist travel penalty. The hands scale independently of the piano.
+- Open **Model settings** to solve again for one hand or change the **MyoHand scale**. Both hands scale independently of the piano.
 - **Fingering report** compares intended and observed events. Click a row to jump to the strike. A filter isolates missed notes, extra strikes and sounding duration differences above 100 ms. The CSV includes all rows.
+- **Alternatives** explores a passage selected by start/end time in seconds. Compare the passage default with three distinct alternatives per search, inspect changed fingers note by note, and preview any candidate in the scene. The comparison shows independently replayed note matches, extras, overlap, acceleration and onset error. **Search further** doubles the retained search paths per onset (starting at 28) while keeping completed results. **Stop search** cancels remaining work without discarding completed comparisons.
 - **Export MIDI** saves the physical key strikes and releases, including any unintended events. The piano roll shows measured strikes, marks extras in red and outlines missed input notes in red.
+
+Alternative previews are isolated excerpts starting at playback time zero;
+notes and pedal spans crossing their boundaries are clipped. The default is
+replanned on that same excerpt for a like-for-like comparison, not copied from
+the full-piece trajectory. **Return to full piece** restores the original
+replay. Export and the fingering report follow the currently previewed result.
+Neither entry/exit transitions nor muscle forces are validated by an excerpt.
+Passing checks is not a guarantee of human playability. The wider search
+explores discrete fingerings; it is not yet evolutionary joint/posture search,
+and exhausting a search width does not prove that no solution exists.
 
 ## Reading the hand maps
 
@@ -44,13 +63,15 @@ Collision checks use capsule approximations of the links, palm and wrist. Direct
 ## How it works
 
 1. **MIDI.** The reader merges type 0 or 1 tracks on a common tempo map, retaining absolute time, pitch, velocity and key release. It accepts ticks per quarter note. It counts and excludes zero-tick notes only when a longer event has exactly the same pitch and onset. Input limits are 8 MB, 10,000 notes and 10 minutes.
-2. **Optimization.** The planner groups attacks within 12 ms and searches ordered finger assignments, retaining up to 14 distinct candidate states per group. It tests wrist placements against the actual constrained IK solver. Scores penalize unreachable targets, deviations from relaxed joint angles, lateral stretch, finger crossings, hand overlap, repeated-finger jumps, wrist displacement and dropped notes. It can trade key-hold time for a subsequent attack. Releasing a note supported by the pedal costs less than cutting off its sound.
+2. **Optimization.** The planner groups attacks within 12 ms and searches ordered finger assignments, retaining up to 14 distinct candidate states per group. It tests wrist placements against the actual constrained IK solver. Scores penalize unreachable targets, deviations from relaxed joint angles, lateral stretch, finger crossings, hand overlap, repeated-finger jumps and dropped notes. Wrist travel is measured, not penalized; joint-range, collision and acceleration checks still apply. It can trade key-hold time for a subsequent attack. Releasing a note supported by the pedal costs less than cutting off its sound.
 3. **Kinematics.** Each mirrored hand has a translating wrist, a rigid knuckle arch and five articulated chains. Index through little finger have MCP spread and flexion, PIP flexion and coupled DIP flexion. The thumb uses a CMC–MCP–IP chain in an opposed bending plane that rolls toward vertical on approach. A numerical inverse of the three-link reach curve gives bend, then yaw and flexion set the orientation. The goal can be missed when the joint limits bind. Link lengths remain fixed. Raised fingers can move aside and idle wrists shift away from the opposite thumb. Reported wrist travel sums both hands’ sampled movements.
 4. **Keyboard.** At 360 Hz the keyboard receives only pad locations, radii and finger identities. It tests them against notched natural keys and raised sharps. Travel depends on distance from the pivot. A rate-limited key return allows rearming. A note starts when key travel crosses 68% and ends on the return past 30%. The speed between 15% and 68% sets velocity. There is no MIDI fallback when a pad misses. Contacts are sampled independently of playback frame rate.
 5. **Pedal and sound.** CC64 at or above 64 closes one shared sustain switch. The simulator preserves its down and up times. It applies the switch to note releases when scheduling the Web Audio piano, and emits binary CC64 on both output channels. The pedal is commanded from the file. Foot motion and half-pedaling are outside this model. Other controllers and instruments are ignored. Piano tone is synthesized from detuned harmonics and a short transient.
 6. **Verification.** Each input note can pair with one output event of the same pitch within 60 ms. The report shows signed output-minus-input differences. Mean errors are absolute, over matched notes. Hold measures note-on to physical note-off. Sound extends both input and output durations to pedal release where applicable and excludes the audio envelope tail. The MIDI writer uses type 0, right hand on channel 1, left hand on channel 2, and 960 ticks per beat at 120 BPM. Absolute timing is reproduced to the nearest tick. Original tempo events, metadata, notation and track structure are not preserved.
 
 ### Dimensions and approximations
+
+**MyoHand scale** is a uniform geometric multiplier of the source hand model, not a population percentile. At 100%, the hands use MyoHand's source dimensions. The default 106% enlarges lengths and widths, including finger links and contact radii, by 6% on both hands. The piano dimensions and joint-angle limits do not change. Scaling therefore changes reach and clearance; it does not calibrate individual anatomy, muscle strength or tendon stress.
 
 The model uses millimetres. X increases toward treble, Y points upward, and Z points toward the player. There are 52 natural keys and 36 sharps from A0 through C8. The 23.5 mm spacing gives a 164.5 mm octave and a 1,222 mm nominal keyboard width. This is representative of a full-size piano. See [DataGenetics on octave span and the positioning of sharps](https://www.datagenetics.com/blog/may32016/) and [DPA on piano dimensions](https://www.dpamicrophones.com/mic-university/background-knowledge/fast-facts-about-the-piano/).
 
@@ -80,6 +101,10 @@ npm run build
 npm test
 npm run test:browser
 ```
+
+For the passage explorer specifically, run
+`node --experimental-strip-types --test tests/alternatives.test.ts`, then
+`node tests/alternatives.browser.mjs` after building.
 
 The fingering validation suite contains 25 canonical passages across major
 and minor scales, octave and pentascale patterns, triads, arpeggios and thirds.

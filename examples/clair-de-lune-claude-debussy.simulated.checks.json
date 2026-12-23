@@ -1,0 +1,65 @@
+{
+  "piece": "clair-de-lune-claude-debussy.mid",
+  "settings": {
+    "mode": "both",
+    "scale": 1.06,
+    "travelWeight": 1
+  },
+  "samplesPerSecond": 360,
+  "handModel": "MyoSim 0.2.5 / MyoHand (kinematics)",
+  "motion": {
+    "motionPassed": true,
+    "attacksMatched": true,
+    "passed": true,
+    "collisionFree": true,
+    "accelerationBounded": true,
+    "angular": {
+      "finger": 967.6312578662202,
+      "wrist": 313.2977741028395,
+      "fingerLimit": 1000,
+      "wristLimit": 350
+    },
+    "angularViolations": 0,
+    "invalidCoordinates": 0,
+    "collisionFrames": 0,
+    "maxCollision": 0,
+    "accelerationFrames": 0,
+    "peaks": {
+      "digit": {
+        "value": 77.54409790039062,
+        "part": 8,
+        "frame": 40868,
+        "seconds": 113.52222222222223
+      },
+      "palm": {
+        "value": 29.085866928100586,
+        "part": 15,
+        "frame": 77268,
+        "seconds": 214.63333333333333
+      },
+      "wrist": {
+        "value": 24.238231658935547,
+        "part": 16,
+        "frame": 52449,
+        "seconds": 145.69166666666666
+      }
+    },
+    "bounds": {
+      "digit": 80,
+      "palm": 30,
+      "wrist": 25
+    },
+    "maxAcceleration": 77.54409790039062,
+    "overlaps": []
+  },
+  "midi": {
+    "matched": 1492,
+    "timing": 0.2607565892559962,
+    "sounding": 39.38757965634186,
+    "duration": 184.9642924889793,
+    "velocity": 1.020107238605898,
+    "inputs": 1492,
+    "extra": [],
+    "missed": []
+  }
+}

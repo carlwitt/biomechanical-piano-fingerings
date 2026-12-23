@@ -2,10 +2,11 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { keys, LENGTH, PIVOT, SHARP_FRONT, WIDTH } from '../engine/keyboard.ts'
 import type { Key } from '../engine/keyboard.ts'
-import { lengths, padRadius } from '../engine/hand.ts'
+import { lengths } from '../engine/hand.ts'
+import { bodiesFor, palmLines, radius } from '../engine/collisions.ts'
 import type { HandPose } from '../engine/motion.ts'
 import type { Point, Side } from '../engine/types.ts'
-import { sign, pitchName } from '../engine/types.ts'
+import { pitchName } from '../engine/types.ts'
 
 export const colors = { left: '#52e4cd', right: '#ffa66d' }
 const white = new T.Color('#e3e3de'), ebony = new T.Color('#191a20')
@@ -104,43 +105,10 @@ export function buildInstrument(scene: T.Scene) {
   }
 }
 
-// Rounded cross-sections lofted from the knuckle arch to the wrist. The
-// finger axes are animated separately with the actual solved joint positions.
-type Ring = [z: number, x: number, y: number, width: number, height: number]
-function loft(rings: Ring[], exponent = .74) {
-  const vertices: number[] = [], indices: number[] = []
-  const count = 48
-  const pow = (n: number) => Math.sign(n) * Math.pow(Math.abs(n), exponent)
-  for (const [j, [z, x, y, w, h]] of rings.entries()) {
-    for (let i = 0; i < count; i++) {
-      const theta = 2 * Math.PI * i / count
-      vertices.push(x + w * pow(Math.cos(theta)), y + h * pow(Math.sin(theta)), z)
-      if (!j) continue
-      const a = i + count * (j - 1), b = (i + 1) % count + count * (j - 1)
-      indices.push(a, b, a + count, a + count, b, b + count)
-    }
-  }
-  const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-function segment(len: number, r1: number, r2: number, tip: boolean) {
-  const path = [
-    new T.Vector2(.01, 1), new T.Vector2(r1 * .69, 1.4),
-    new T.Vector2(r1 * .94, 2.3), new T.Vector2(r1, 3.8),
-    new T.Vector2(.48 * (r1 + r2), len * .51),
-    new T.Vector2(r2, len - 3.6), new T.Vector2(r2 * .96, len - 2.5),
-  ]
-  if (tip) {
-    for (let i = 0; i <= 8; ++i) {
-      const a = i * Math.PI / 16
-      path.push(new T.Vector2(r2 * Math.cos(a), len + r2 * Math.sin(a)))
-    }
-  } else path.push(new T.Vector2(r2 * .83, len - 1.4), new T.Vector2(.01, len - .9))
-  return new T.LatheGeometry(path, 32)
+// Every visible surface in the solid hand view uses the dimensions
+// and endpoints of the capsules tested by the contact solver.
+function capsule(length: number, radius: number) {
+  return new T.CapsuleGeometry(radius, length, 8, 24).translate(0, length / 2, 0)
 }
 
 function align(part: T.Mesh, a: Point, b: Point, scale: number) {
@@ -156,49 +124,23 @@ function ball(part: T.Mesh, p: Point, radius: number) {
 
 export function buildHand(scene: T.Scene, side: Side) {
   const root = new T.Group()
-  const shell = new T.Group(), bones = new T.Group(), palm = new T.Group()
+  const shell = new T.Group(), bones = new T.Group()
   scene.add(root)
   root.add(shell, bones)
-  shell.add(palm)
   const left = side === 'left'
   const main = material(left ? '#53cdbc' : '#ff9f66', .48, .11)
   const joint = material(left ? '#226563' : '#934728', .39, .24)
   const band = material('#333943', .36, .45)
   const trim = material(colors[side], .3, .25)
   const bone = material(left ? '#b1faed' : '#ffe3bd', .4)
-  mesh(palm, loft([
-    [-6, -7, 48, .1, .1], [-4, -7, 48, 14, 6], [0, -4, 48, 26, 8],
-    [6, 0, 47, 33, 10.1], [13, 1, 46, 37.5, 12], [21, 0, 45, 39, 14],
-    [36, -.7, 44, 37, 17], [49, -1.5, 43, 35, 18],
-    [64, -1, 43, 32, 17], [75, 0, 43, 29, 16.8], [81, 0, 43, 27, 16],
-    [85, 0, 43, 22, 14], [87, 0, 43, .1, .1],
-  ]), main)
-  // The dorsal knuckle ridges converge toward the carpus.
-  for (const [i, x] of [-28, -8, 12, 30].entries()) {
-    const z = [2, -2, 1, 10][i]
-    const ridge = mesh(palm, sphere, main, x * .87, [49, 51, 49.5, 45][i], 17 + z)
-    ridge.scale.set([10.4, 11.6, 10.2, 8.6][i], [10, 11, 10.5, 9.5][i], 24)
-    ridge.rotation.y = -x * .009
-  }
-  const mound = mesh(palm, sphere, main, -22, 36, 42)
-  mound.scale.set(15, 15, 24)
-  mound.rotation.x = -.3
-  mesh(palm, loft([
-    [78, 0, 43, 26, 15.5], [79, 0, 43, 29, 18], [81, 0, 43, 30, 19],
-    [95, 1, 43, 30, 19], [97, 1, 43, 29.5, 18.5],
-    [99, 1, 43, 25, 16], [100, 1, 43, .1, .1],
-  ]), band)
-  mesh(palm, loft([[83, 0, 43, 30.4, 19.3], [85, 0, 43, 30.4, 19.3]]), trim)
+  const palm = palmLines.map(([x, y, z, u, v, w, r]) =>
+    mesh(shell, capsule(Math.hypot(u-x, v-y, w-z), r), z > 0 ? band : main))
   const digits = Array.from({ length: 5 }, (_, i) => {
-    const r = padRadius(i + 1, 1)
-    const radii = [r * 1.27, r * 1.14, r * 1.01, r]
-    const links = lengths(i + 1, 1)
-    const parts = links.map((len, j) => ({
-      shell: mesh(shell, segment(len, radii[j], radii[j + 1], j === 2), main),
-      base: mesh(shell, sphere, j === 0 ? main : joint),
-      bone: mesh(bones, segment(len, 3.1, 2.5, false), bone),
+    const parts = lengths(i + 1, 1).map((len, j) => ({
+      shell: mesh(shell, capsule(len, radius(i, j, 1)), main),
+      bone: mesh(bones, capsule(len, 2.8), bone),
     }))
-    return { parts, radii,
+    return { parts,
       joints: Array.from({ length: 4 }, () => mesh(bones, sphere, trim)),
       metacarpal: mesh(bones, new T.CylinderGeometry(3.2, 4.3, 1, 12).translate(0, .5, 0), bone) }
   })
@@ -209,21 +151,22 @@ export function buildHand(scene: T.Scene, side: Side) {
     const { wrist, scale, chains } = pose
     shell.visible = !skeleton
     bones.visible = skeleton
-    palm.position.set(wrist.x, 0, wrist.z)
-    palm.scale.set(scale * sign(side), scale, scale)
-    const center = { x: wrist.x, y: 43 * scale, z: wrist.z + 78 * scale }
+    if (!skeleton) {
+      const bodies = bodiesFor(pose)
+      for (let j = 0; j < palm.length; j++) {
+        const { a, b } = bodies[15 + j]
+        align(palm[j], a, b, scale)
+      }
+    }
+    const center = { x: wrist.x, y: wrist.y ?? 0, z: wrist.z }
     ball(carpal, center, 13 * scale)
     carpal.scale.x *= 1.65
     for (const [i, chain] of chains.entries()) {
-      const { parts, radii, joints, metacarpal } = digits[i]
+      const { parts, joints, metacarpal } = digits[i]
       const p = chain.points
       for (let j = 0; j < 3; j++) {
         const part = parts[j]
-        if (skeleton) align(part.bone, p[j], p[j + 1], scale)
-        else {
-          align(part.shell, p[j], p[j + 1], scale)
-          ball(part.base, p[j], radii[j] * (j === 0 ? 1.04 : .88) * scale)
-        }
+        align(skeleton ? part.bone : part.shell, p[j], p[j + 1], scale)
       }
       if (skeleton) {
         joints.forEach((s, j) => ball(s, p[j], (j === 3 ? 4 : 5.3) * scale))

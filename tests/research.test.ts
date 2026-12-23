@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { DOF, limits, Rig } from '../src/engine/hand.ts'
+import { examples } from '../src/engine/examples.ts'
+import { HZ, simulate } from '../src/engine/simulate.ts'
+import { poseAt } from '../src/engine/motion.ts'
+import { STRIDE, valueAt } from '../src/engine/stress.ts'
+import { readMidi } from '../src/engine/midi.ts'
+import { validate } from '../src/engine/validation.ts'
+import { nativePairs } from '../src/engine/collisions.ts'
+
+test('MyoHand axes, offsets and radians reproduce independent MuJoCo FK fixtures', () => {
+  const fixtures = JSON.parse(readFileSync(new URL('../research/fk-reference.json', import.meta.url), 'utf8'))
+  assert.equal(fixtures.length, 12)
+  assert.equal(limits.length, 23)
+  for (const { q, points } of fixtures) {
+    for (const side of ['left', 'right'] as const) {
+      const rig = new Rig(side, 1).evaluate(Float64Array.from([0, 0, 0, ...q, 0]))
+      rig.points.forEach((finger, i) =>
+        finger.forEach(({ x, y, z }, j) => {
+          const [u, v, w] = points[i][j]
+          assert.ok(Math.hypot((side === 'left' ? -x : x) - u, y - v, z - w) < 1e-8)
+        }),
+      )
+    }
+  }
+})
+
+test('every replay coordinate stays in the anatomical interval', () => {
+  const s = simulate(examples[0])
+  for (const motion of s.motions) {
+    const frames = motion.frames!
+    for (let i = 0; i < frames.length; i += DOF) {
+      limits.forEach(([lo, hi], k) =>
+        assert.ok(frames[i + k + 3] >= lo - 1e-10 && frames[i + k + 3] <= hi + 1e-10),
+      )
+    }
+    const p = poseAt(motion, 0.65),
+      prev = poseAt(motion, 0.65 - 1 / HZ),
+      next = poseAt(motion, 0.65 + 1 / HZ)
+    const coords = [prev, p, next].map((p) => p.chains[1].points[3])
+    const a =
+      (Math.hypot(...(['x', 'y', 'z'] as const).map((k) => coords[0][k] + coords[2][k] - 2 * coords[1][k])) *
+        HZ ** 2) /
+      1000
+    const part = motion.side === 'left' ? 5 : 22
+    assert.ok(Math.abs(valueAt(s.measures, 'acceleration', 0.65 * HZ, part) - a) < 1e-5)
+  }
+})
+
+test('Clair de lune clears both reported passages and passes the full replay checks', () => {
+  const score = readMidi(
+    readFileSync(new URL('../examples/clair-de-lune-claude-debussy.mid', import.meta.url)),
+    'Clair de lune',
+  )
+  const s = simulate(score)
+  assert.equal(score.notes.length, 1492)
+  assert.equal(s.quality.matched, score.notes.length)
+  assert.deepEqual(s.quality.extra, [])
+  assert.equal(s.viability.invalidCoordinates, 0)
+  assert.equal(s.viability.collisionFrames, 0)
+  assert.equal(s.viability.accelerationFrames, 0)
+  assert.equal(s.viability.angularViolations, 0)
+  assert.ok(s.viability.passed)
+  assert.ok(s.viability.peaks.wrist.value <= 25)
+  assert.ok(s.viability.peaks.palm.value <= 30)
+  assert.ok(s.viability.peaks.digit.value <= 80)
+  for (const time of [16.55, 56.75]) {
+    const center = Math.round(time * HZ)
+    for (let frame = center - HZ / 4; frame <= center + HZ / 4; frame++) {
+      for (let part = 0; part < STRIDE; part++) {
+        assert.equal(valueAt(s.measures, 'collision', frame, part), 0)
+        assert.equal(s.measures.partner[frame * STRIDE + part], -1)
+      }
+    }
+  }
+  // An early release still counts as a hold discrepancy when the pedal
+  // sustains the note. Do not mask timing differences with input events.
+  assert.ok(s.quality.duration! > s.quality.sounding!)
+})
+
+test('the native collision path detects an intersecting MuJoCo pose', () => {
+  const fixtures = JSON.parse(readFileSync(new URL('../research/fk-reference.json', import.meta.url), 'utf8'))
+  const rig = new Rig('right', 1)
+  const pose = rig.pose(Float64Array.from([0, 0, 0, ...fixtures[0].q, 0]))
+  let peak = 0
+  nativePairs(pose.native, (_a, _b, _pair, _d, mm) => {
+    peak = Math.max(peak, mm)
+  })
+  assert.ok(peak > 10)
+})
+
+test('replay checks reject penetration and acceleration independently of a perfect note match', () => {
+  const s = simulate(examples[1])
+  assert.ok(s.viability.passed)
+  s.measures.acceleration[16] = 26
+  const fast = validate(s.measures, s.motions, true)
+  assert.equal(fast.passed, false)
+  assert.equal(fast.accelerationFrames, 1)
+  assert.equal(fast.peaks.wrist.value, 26)
+  s.measures.acceleration[16] = 0
+  s.measures.collision[3] = 75
+  const blocked = validate(s.measures, s.motions, true)
+  assert.equal(blocked.passed, false)
+  assert.equal(blocked.maxCollision, 0.75)
+  assert.equal(blocked.collisionFrames, 1)
+  s.measures.collision[3] = 0
+  const missed = validate(s.measures, s.motions, false)
+  assert.equal(missed.motionPassed, true)
+  assert.equal(missed.passed, false)
+  const m = s.motions[0]
+  m.frames![(30 - m.firstFrame!) * DOF + 5] += 0.05
+  assert.ok(validate(s.measures, s.motions, true).angularViolations > 0)
+})

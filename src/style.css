@@ -375,3 +375,48 @@ body.expanded .sound { margin-left: auto }
   #part { width: 115px }
   #measure-zoom { padding: 0 4px; gap: 2px }
 }
+
+#motion-status { padding: 3px 8px; background: #142a29; color: var(--mint); border-radius: 6px; font-size: 11px }
+#motion-status.bad { background: #391f26; color: var(--bad) }
+.motion-checks { padding: 14px; border: 1px solid #343943; border-radius: 12px; background: #15181f; margin-bottom: 14px }
+.check-heading { display: flex; flex-wrap: wrap; gap: 5px 16px; justify-content: space-between; font-size: 12px }
+#check-status:not(.bad) { color: var(--mint) }
+.motion-checks p { margin: 10px 0 0; font-size: 11px }
+#peaks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px }
+#peaks button {
+  display: grid; justify-content: start; gap: 4px; background: #222630; font-size: 11px; text-align: left;
+  border-radius: 7px; padding: 10px; height: auto; font-variant-numeric: tabular-nums;
+}
+#peaks button:not(.bad) { color: var(--sub) }
+#peaks button b { font-size: 15px; font-weight: 560; color: var(--text) }
+#peaks button:enabled:hover { background: #303745 }
+#peaks button:disabled { opacity: 1 }
+#peaks button:enabled span:last-child { color: var(--mint) }
+@media (max-width: 1030px) { #motion-status:not(.bad) { display:none } }
+@media (max-width: 600px) {
+  #peaks { grid-template-columns: repeat(2, 1fr) }
+  #quality { flex-wrap: wrap; justify-content: start; height: auto }
+  #report-dialog { padding: 16px }
+}
+.clock button, #seek-time { font: inherit; letter-spacing: inherit; font-variant-numeric: tabular-nums }
+.clock button { padding: 0; height: 28px; cursor: text }
+.clock button:hover { color: var(--mint); text-decoration: underline; text-underline-offset: 3px }
+#seek-time { width: 7em; color: var(--text); background: #10131b; border: 1px solid var(--mint); padding: 3px; border-radius: 4px }
+
+#alternatives { margin-left: auto }
+#alternatives-dialog { width: min(1120px, 94vw) }
+#passage-range { display: flex; flex-wrap: wrap; gap: 12px 20px }
+#passage-range label { display: flex; align-items: center; gap: 8px; color: var(--sub) }
+#passage-range input {
+  width: 8em; padding: 7px; background: #15181f; border: 1px solid #444c59; border-radius: 5px;
+}
+.alternative-actions { display: flex; flex-wrap: wrap; gap: 10px }
+#alternative-status { color: var(--mint) }
+#alternative-tables .passed, #alternative-fingers .changed { color: var(--mint); font-weight: 650 }
+#alternative-tables .table-wrap { max-height: 260px }
+#alternative-results .button { height: 30px }
+@media (max-width: 720px) {
+  #alternatives span { display: none }
+  #alternatives { flex-shrink: 0 }
+  #passage-range input { width: 6em }
+}

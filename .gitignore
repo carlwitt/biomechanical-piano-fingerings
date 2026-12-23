@@ -25,3 +25,8 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 *.mp4
+
+.venv/
+__pycache__/
+
+MUJOCO_LOG.TXT

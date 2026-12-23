@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, resolve } from 'node:path'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
 import { asCsv } from '../src/engine/report.ts'
-import { simulate } from '../src/engine/simulate.ts'
+import { HZ, simulate } from '../src/engine/simulate.ts'
 import { defaults } from '../src/engine/types.ts'
 
 async function run() {
@@ -17,7 +17,17 @@ async function run() {
   const input = await readFile(file)
   const score = readMidi(input, basename(file))
   const result = simulate(score, { ...defaults, mode: mode as typeof defaults.mode })
-  const { quality, measures } = result
+  const { quality, measures, viability } = result
+  const report = dest.replace(/\.midi?$/i, '.checks.json')
+  const peaks = Object.fromEntries(Object.entries(viability.peaks).map(([name, p]) =>
+    [name, { ...p, seconds: p.frame / HZ }]))
+  const { pairs, extra, ...errors } = quality
+  await writeFile(report, JSON.stringify({
+    piece: score.name, settings: result.settings, samplesPerSecond: HZ,
+    handModel: 'MyoSim 0.2.5 / MyoHand (kinematics)',
+    motion: { ...viability, peaks, overlaps: measures.overlaps },
+    midi: { ...errors, inputs: score.notes.length, extra, missed: score.notes.filter((_,i)=>!pairs[i]) },
+  }, null, 2) + '\n')
   await writeFile(dest, writeMidi(result.strikes, score.pedal))
   await writeFile(csv, asCsv(result))
   if (score.duplicates) console.log('Skipped ' + score.duplicates + ' duplicate zero-length note events')
@@ -36,7 +46,13 @@ async function run() {
     await writeFile(html, template.replace('</head>', tag + '</head>'))
     console.log(html)
   }
-  console.log(dest + '\n' + csv)
+  console.log('Motion checks ' + (viability.motionPassed ? 'passed' : 'failed') +
+    ', ' + viability.accelerationFrames + ' frames over linear limits, ' +
+    viability.angularViolations + ' angular violations')
+  for (const [part, p] of Object.entries(viability.peaks)) {
+    console.log(part + ' peak ' + p.value.toFixed(2) + ' m/s² at ' + (p.frame/HZ).toFixed(3) + ' s')
+  }
+  console.log(dest + '\n' + csv + '\n' + report)
 }
 
 run().catch(e => {

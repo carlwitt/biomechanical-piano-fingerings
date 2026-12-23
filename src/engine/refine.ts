@@ -1,0 +1,204 @@
+import { keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
+import type { Capsule, Pair } from './collisions.ts'
+import { DOF, padRadius } from './hand.ts'
+import { surfaceAt, travelAt, type Key } from './keyboard.ts'
+import { HZ, closest, poseAt, type HandMotion } from './motion.ts'
+import { palmCenter } from './stress.ts'
+import { constrain, Projector } from './trajectory.ts'
+
+// Engineering limits in m/s². Applied to the kinematics before the
+// independent replay. They are not measurements of a player's capacity.
+export const bounds = { digit: 80, palm: 30, wrist: 25 }
+export const angularLimit = (k: number) => (k < 6 || k === 26 ? 350 : 1000)
+export const accelerationLimit = (part: number) =>
+  part % PARTS < PALM ? bounds.digit : part % PARTS === PALM ? bounds.palm : bounds.wrist
+
+const WIDTH = PARTS * 3
+const buffer = Math.ceil(0.12 * HZ)
+type Row = Float64Array
+
+class Path extends Projector {
+  positions: Row
+  frames: Row
+  constructor(m: HandMotion, count: number) {
+    super(m)
+    this.positions = new Float64Array(count * WIDTH)
+    const frames = (this.frames = new Float64Array(count * DOF))
+    for (let i = 0; i < count; i++) frames.set(poseAt(m, (i - buffer) / HZ).q!, i * DOF)
+    m.frames = frames
+    m.firstFrame = -buffer
+    for (let i = 0; i < count; i++) this.locate(i)
+  }
+  load(i: number, native = false) {
+    this.q = this.frames.subarray(i * DOF, i * DOF + DOF)
+    this.rig.evaluate(this.q, native)
+  }
+  locate(i: number) {
+    this.load(i)
+    let k = i * WIDTH
+    const points = this.rig.points,
+      pos = this.positions
+    for (let f = 0; f < 5; f++)
+      for (let j = 1; j <= 3; j++) {
+        const p = points[f][j]
+        pos[k++] = p.x
+        pos[k++] = p.y
+        pos[k++] = p.z
+      }
+    const p = palmCenter(this.pose)
+    pos[k++] = p.x
+    pos[k++] = p.y
+    pos[k++] = p.z
+    pos.set(this.q.subarray(0, 3), k)
+  }
+  // Diffuse curvature only where the actual Cartesian acceleration
+  // would exceed its limit. A convex update preserves all joint ranges.
+  fair(i: number) {
+    const pos = this.positions
+    let ratio = 0
+    for (let j = 0; j < PARTS; j++) {
+      const k = i * WIDTH + j * 3
+      const x = pos[k - WIDTH] + pos[k + WIDTH] - 2 * pos[k]
+      const y = pos[k + 1 - WIDTH] + pos[k + 1 + WIDTH] - 2 * pos[k + 1]
+      const z = pos[k + 2 - WIDTH] + pos[k + 2 + WIDTH] - 2 * pos[k + 2]
+      const limit = (accelerationLimit(j) * 1000) / HZ ** 2
+      ratio = Math.max(ratio, (x * x + y * y + z * z) / (limit * limit))
+    }
+    for (let k = 3; k < DOF; k++) {
+      const j = i * DOF + k,
+        q = this.frames
+      const angular = ((q[j - DOF] + q[j + DOF] - 2 * q[j]) * HZ ** 2) / angularLimit(k)
+      ratio = Math.max(ratio, angular * angular)
+    }
+    if (ratio < 0.94) return false
+    const alpha = 0.5 * (1 - 0.88 / Math.sqrt(ratio)),
+      q = this.frames
+    for (let k = i * DOF; k < (i + 1) * DOF; k++) q[k] += alpha * (q[k - DOF] + q[k + DOF] - 2 * q[k])
+    this.locate(i)
+    return true
+  }
+  raise(body: Capsule, u: number, delta: number) {
+    this.force.fill(0)
+    this.direction(body, u, 0, 1, 0, true)
+    this.freeDirections()
+    if (this.norm() < 0.08) {
+      this.force[1] = 1
+    }
+    this.apply(delta / (this.norm() + 0.015))
+  }
+}
+
+// Project the interpolated, pressure-controlled samples themselves.
+// Neither MIDI events nor recorded measurements are modified here.
+export function refine(motions: HandMotion[], frames: number) {
+  if (!motions.length) return
+  const n = frames + 2 * buffer,
+    paths = motions.map((m) => new Path(m, n))
+  const bodies = paths.flatMap((p) => p.bodies),
+    depths = new Float32Array(88)
+  const native = paths.flatMap((p) => p.rig.native)
+  const owner = (a: Capsule) => (a.id < PARTS ? paths[0] : paths[paths.length - 1])
+  let dirty = false
+  function separate(a: Capsule, b: Capsule, v: Pair, d: number, depth: number) {
+    if (d < 1e-8) return
+    const A = owner(a),
+      B = owner(b)
+    A.force.fill(0)
+    B.force.fill(0)
+    A.direction(a, v.s, v.x / d, v.y / d, v.z / d, A === B)
+    B.direction(b, v.t, -v.x / d, -v.y / d, -v.z / d, A === B)
+    A.freeDirections()
+    B.freeDirections()
+    const step = (depth + 0.18) / (A.norm() + (A === B ? 0 : B.norm()) + 0.002)
+    A.apply(step)
+    if (A !== B) B.apply(step)
+    dirty = true
+  }
+  const touched = new Set<Capsule>()
+  function clear(body: Capsule, _key: Key, u: number, mm: number) {
+    if (touched.has(body)) return
+    touched.add(body)
+    owner(body).raise(body, u, mm + 0.22)
+    dirty = true
+  }
+  function project(i: number) {
+    dirty = false
+    const t = (i - buffer) / HZ
+    depths.fill(0)
+    touched.clear()
+    for (const path of paths) {
+      path.load(i, true)
+      path.updatePalm()
+      for (let j = 0; j < 5; j++) {
+        const p = path.rig.points[j][3]
+        const bottom = p.y - padRadius(j + 1, path.rig.scale)
+        if (bottom >= 12) continue
+        const k = surfaceAt(p.x, p.z)
+        if (!k || k.top <= bottom) continue
+        const g = closest(path.motion.tracks[j], t)
+        if (!g || g.key.pitch !== k.pitch || t < g.contact - 0.006 || t > g.lift + 0.006) continue
+        const id = k.pitch - 21
+        depths[id] = Math.min(1, Math.max(depths[id], (k.top - bottom) / travelAt(k, p.z)))
+      }
+    }
+    nearPairs(bodies, 0, separate)
+    nativePairs(native, separate)
+    keyPenetrations(bodies, depths, clear)
+    if (dirty)
+      for (const path of paths) {
+        constrain(path.q, path.rig.scale)
+        path.locate(i)
+      }
+    return dirty
+  }
+
+  // Revisit only frames affected by a projection and their neighbours.
+  const active = new Uint8Array(n).fill(1)
+  const previous = paths.map(() => new Float64Array(DOF))
+  for (let pass = 0; pass < 600; pass++) {
+    let count = 0
+    for (let k = 1; k < n - 1; k++) {
+      const i = pass % 2 ? n - k - 1 : k
+      if (!active[i]) continue
+      const check = active[i] > 1 || pass === 0
+      active[i] = 0
+      let changed = false
+      for (const path of paths) if (path.fair(i)) changed = true
+      if ((check || changed) && pass < 380) {
+        const spread = pass > 4 && pass % 5 === 0
+        if (spread)
+          for (let h = 0; h < paths.length; h++)
+            previous[h].set(paths[h].frames.subarray(i * DOF, i * DOF + DOF))
+        if (project(i)) {
+          active[i] = 2
+          changed = true
+          // At key edges the local surface height jumps by 12 mm. Begin
+          // clearing the obstacle several samples before we reach it.
+          if (spread)
+            for (let h = 0; h < paths.length; h++) {
+              const path = paths[h],
+                delta = previous[h]
+              for (let k = 0; k < DOF; k++) delta[k] = path.frames[i * DOF + k] - delta[k]
+              if (!delta.some((v) => Math.abs(v) > 1e-8)) continue
+              const width = pass < 30 ? 11 : 17
+              for (let j = Math.max(1, i - width + 1); j < Math.min(n - 1, i + width); j++) {
+                if (i === j) continue
+                const weight = Math.cos((Math.PI * 0.5 * (i - j)) / width) ** 2
+                const q = path.frames.subarray(j * DOF, j * DOF + DOF)
+                for (let k = 0; k < DOF; k++) q[k] += weight * delta[k]
+                constrain(q, path.rig.scale)
+                path.locate(j)
+                active[j] = 2
+              }
+            }
+        }
+      }
+      if (changed) {
+        active[i - 1] ||= 1
+        active[i + 1] ||= 1
+        count++
+      }
+    }
+    if (!count) break
+  }
+}

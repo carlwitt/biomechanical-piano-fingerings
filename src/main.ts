@@ -13,7 +13,8 @@ import { clamp, defaults, sides } from './engine/types.ts'
 import type { Score, Mode, Settings } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
 import type { CameraView } from './view/scene.ts'
-import { measurements } from './view/measurements.ts'
+import { measurements, partName } from './view/measurements.ts'
+import { alternatives } from './view/alternatives.ts'
 import { timeline, formatTime } from './view/roll.ts'
 import Simulator from './worker.ts?worker&inline'
 
@@ -47,6 +48,12 @@ let resume = false, loop = false, animation = 0
 let result: Result | undefined, worker: Worker | undefined
 let example = 0
 let settings: Settings = { ...defaults }
+const explorer = alternatives((data, index) => { stop(); load(data, index) }, message)
+$('alternatives').onclick = () => {
+  if (!result) return
+  stop()
+  explorer.open(result, example, player.time)
+}
 let onsets: number[] = []
 const roll = timeline($('roll'), seek, start => {
   if (start) { resume = player.active; stop() }
@@ -69,6 +76,32 @@ function seek(time: number) {
   const t = clamp(time, 0, result.duration)
   player.seek(t)
   update(t)
+}
+const seekTime = $<HTMLInputElement>('seek-time')
+$('now').onclick = () => {
+  if (!result) return
+  stop()
+  seekTime.value = formatTime(player.time, 3)
+  $('now').hidden = true
+  seekTime.hidden = false
+  seekTime.select()
+}
+seekTime.onblur = () => {
+  seekTime.hidden = true
+  $('now').hidden = false
+}
+seekTime.onkeydown = e => {
+  e.stopPropagation()
+  if (e.key === 'Escape') seekTime.blur()
+  if (e.key !== 'Enter' || !result) return
+  const parsed = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(seekTime.value.trim().replace(',', '.'))
+  const seconds = parsed ? 60 * Number(parsed[1] || 0) + Number(parsed[2]) : NaN
+  if (!(seconds >= 0 && seconds <= result.duration) || (parsed?.[1] && Number(parsed[2]) >= 60)) {
+    message('Enter a time from 0:00 to ' + formatTime(result.duration))
+    return
+  }
+  seekTime.blur()
+  seek(Math.round(seconds * HZ) / HZ)
 }
 function step(dir: number) {
   const t = player.time
@@ -205,7 +238,10 @@ function load(data: Result, index: number) {
   $('demo').hidden = index < 0
   $('duration').textContent = formatTime(duration)
   $<HTMLButtonElement>('export').disabled = false
-  const bad = quality.matched !== score.notes.length || quality.extra.length > 0
+  $<HTMLButtonElement>('alternatives').disabled = false
+  const bad = !data.viability.passed
+  $('motion-status').textContent = data.viability.motionPassed ? 'Motion checks passed' : 'Motion checks failed'
+  $('motion-status').classList.toggle('bad', !data.viability.motionPassed)
   $('quality').classList.toggle('bad', bad)
   $('quality').firstElementChild!.replaceWith(icon(bad ? 'CircleAlert' : 'CircleCheck'))
   $('matches').textContent = quality.matched + ' / ' + score.notes.length + ' notes matched' + (quality.extra.length ? ' · ' + quality.extra.length + ' extra' : '')
@@ -225,15 +261,18 @@ function metric(value: number) {
 }
 function compute(score: Score, index: number, opts: Settings) {
   stop()
+  explorer.reset()
   worker?.terminate()
   $('loading').hidden = false
   $('message').hidden = true
   $<HTMLButtonElement>('export').disabled = true
+  $<HTMLButtonElement>('alternatives').disabled = true
   const job = worker = new Simulator()
   const finish = () => {
     job.terminate()
     $('loading').hidden = true
     $<HTMLButtonElement>('export').disabled = !result
+    $<HTMLButtonElement>('alternatives').disabled = !result
   }
   job.onmessage = ({ data }) => {
     finish()
@@ -281,16 +320,13 @@ document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
   if (e.target === d && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) d.close()
 })
 $('help').onclick = () => $<HTMLDialogElement>('help-dialog').showModal()
-const scale = $<HTMLInputElement>('scale'), weight = $<HTMLInputElement>('weight')
+const scale = $<HTMLInputElement>('scale')
 function updateSettings() {
   $('scale-label').textContent = scale.value + '%'
-  $('weight-label').textContent = weight.value + '×'
   fill(scale)
-  fill(weight)
 }
 function setForm(opts: Settings) {
   scale.valueAsNumber = Math.round(opts.scale * 100)
-  weight.valueAsNumber = opts.travelWeight
   document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
   updateSettings()
 }
@@ -299,13 +335,13 @@ $('settings').onclick = () => {
   setForm(settings)
   $<HTMLDialogElement>('settings-dialog').showModal()
 }
-scale.oninput = weight.oninput = updateSettings
+scale.oninput = updateSettings
 $('reset').onclick = () => setForm(defaults)
 $('model').onsubmit = e => {
   e.preventDefault()
   const mode = new FormData($<HTMLFormElement>('model')).get('mode') as Mode
   $<HTMLDialogElement>('settings-dialog').close()
-  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100, travelWeight: weight.valueAsNumber })
+  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100 })
 }
 
 function delta(value: number | null) {
@@ -324,6 +360,38 @@ function showReport() {
     ['Mean velocity error', q.velocity?.toFixed(1) ?? '—'],
   ].map(([label, value]) => '<div>' + label + '<b>' + value + '</b></div>').join('')
   const dialog = $<HTMLDialogElement>('report-dialog')
+  const { motionPassed, peaks, bounds, angular, angularViolations, invalidCoordinates, collisionFrames, accelerationFrames } = result.viability
+  $('angular').textContent = 'Peak angular acceleration · Fingers ' + angular.finger.toFixed(0) + ' / ' + angular.fingerLimit +
+    ' · Wrist and forearm ' + angular.wrist.toFixed(0) + ' / ' + angular.wristLimit + ' rad/s²'
+  $('check-title').textContent = 'MyoHand · ' + Math.round(100 * result.settings.scale) + '%'
+  $('check-status').classList.toggle('bad', !motionPassed)
+  $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
+    invalidCoordinates + ' invalid coordinates · ' + collisionFrames + ' collision frames · ' +
+      accelerationFrames + ' over limit · ' + angularViolations + ' angular violations'
+  const cards = $('peaks')
+  cards.replaceChildren()
+  function card(label: string, value: string, hint: string, bad: boolean, action?: () => void) {
+    const el = document.createElement('button')
+    const caption = document.createElement('span'), num = document.createElement('b'), time = document.createElement('span')
+    caption.textContent = label
+    num.textContent = value
+    time.textContent = hint
+    el.append(caption, num, time)
+    el.classList.toggle('bad', bad)
+    el.disabled = !action
+    if (action) el.onclick = () => { dialog.close(); action() }
+    cards.append(el)
+  }
+  for (const key of ['digit','palm','wrist'] as const) {
+    const { frame, value, part } = peaks[key]
+    card(partName(part), value.toFixed(1) + ' / ' + bounds[key], formatTime(frame / HZ, 3) + ' ↗',
+      value > bounds[key], () => measures.inspect(part, frame))
+  }
+  const worst = result.measures.overlaps.reduce<typeof result.measures.overlaps[number] | undefined>(
+    (p, o) => !p || o.mm > p.mm ? o : p, undefined)
+  card('Collision', result.viability.maxCollision.toFixed(2) + ' mm',
+    worst ? formatTime(worst.peak / HZ, 3) + ' ↗' : '0 frames', !!collisionFrames,
+    worst ? () => measures.inspect(worst.a, worst.peak) : undefined)
   $('duplicates').textContent = result.score.duplicates ?
     'Ignored ' + result.score.duplicates + ' duplicate zero-length notes. ' : ''
   const filter = $<HTMLInputElement>('differences')

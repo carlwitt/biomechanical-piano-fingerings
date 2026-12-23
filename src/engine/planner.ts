@@ -1,5 +1,5 @@
 import { keyFor } from './keyboard.ts'
-import { neutralX, postureCost, pressTarget, solveDigit } from './hand.ts'
+import { neutralX, postureCost, pressTarget, solveDigit } from './reach.ts'
 import { clamp, sides, sign } from './types.ts'
 import type { Point, Fingering, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
 
@@ -24,6 +24,7 @@ type State = {
   added: Fingering[]
   releases?: { id: number; end: number }[]
   previous?: State
+  signature?: string
 }
 type Proposal = { anchor: Anchor; cost: number; travel: number; additions: Fingering[] }
 const slotFor = (n: Fingering) => n.side === 'left' ? 5 - n.finger : 4 + n.finger
@@ -45,16 +46,27 @@ function fitHand(placements: Placement[], side: Side, previous: Anchor | undefin
     preference += .009 * register * register + (k.black && (finger === 1 || finger === 5) ? .85 : 0)
     preference += [0, .1, 0, .03, .12, .17][finger]
   }
+  // A pair of long fingers cannot fan out like an opposed thumb.
+  for (const [i,a] of placements.entries()) for (let j=i+1;j<placements.length;j++) {
+    const b=placements[j]
+    const span=Math.abs(keyFor(a.note.pitch)!.x-keyFor(b.note.pitch)!.x)/scale
+    const step=Math.abs(a.finger-b.finger)
+    const limit=Math.min(a.finger,b.finger)===1 ? 80+21*step : 24+18*step
+    preference+=Math.min(70, Math.max(0,span-limit)**2/18)
+    if(Math.min(a.finger,b.finger)>1) {
+      const bothSharp=keyFor(a.note.pitch)!.black && keyFor(b.note.pitch)!.black
+      const spread=step===3 ? 91 : step===2 ? 68 : 43
+      preference+=Math.min(160,Math.max(0,span-spread)**2/(bothSharp?3:7))
+    }
+  }
   center /= placements.length
   const depth = blackThumb ? -35 : 15 - 33 * sharps / placements.length
   const z = depth + 42 * (scale - 1)
-  const elapsed = previous ? time - previous.time : Infinity
-  const travelRate = settings.travelWeight / (28 + 56 * Math.min(elapsed, 1.4)) ** 2
   let best: Proposal | undefined
   function evaluate(x: number, z: number) {
     const anchor = { x, z, time }
     const travel = previous ? Math.hypot(previous.x - x, previous.z - z) : 0
-    let cost = preference + travelRate * travel ** 2 + .001 * (z - depth) ** 2
+    let cost = preference + .001 * (z - depth) ** 2
     const additions: Fingering[] = []
     for (const { finger, note, target } of placements) {
       const k = keyFor(note.pitch)!
@@ -109,6 +121,16 @@ function combinations(slots: number[], count: number) {
 // Beam search over the onset groups. Slots are ordered from left little
 // finger through right little finger. Held fingers stay on their own keys.
 export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = []): Plan {
+  return searchPlans(notes, settings, pedal, 14, false)[0]
+}
+
+export function alternativePlans(notes: Source[], settings: Settings, pedal: PedalSpan[] = [], beamWidth = 28): Plan[] {
+  if (!Number.isSafeInteger(beamWidth) || beamWidth < 1)
+    throw Error('Search width must be a positive whole number.')
+  return searchPlans(notes, settings, pedal, beamWidth, true)
+}
+
+function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], beamWidth: number, distinct: boolean): Plan[] {
   const groups: Source[][] = []
   for (const n of notes) {
     if (!keyFor(n.pitch)) continue
@@ -191,6 +213,13 @@ export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = [
                 if (repeat && repeat.pitch !== n.pitch) {
                   cost += 2.4 * clamp(1 - (time - repeat.end) / .16, 0, 1)
                   if (time - repeat.start < .085) cost += 18
+                  const shift=Math.abs(n.target.x-repeat.target.x)
+                  const needed=.09+Math.sqrt(shift*.00018)
+                  cost+=Math.min(80,Math.max(0,needed-(time-repeat.start))**2*5500)
+                }
+                for(const prev of previous.added) {
+                  if(prev.side===n.side && time-prev.start<.088 &&
+                    (n.pitch-prev.pitch)*(n.finger-prev.finger)*sign(n.side)<0)cost+=42
                 }
                 added.push(n)
               }
@@ -231,7 +260,9 @@ export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = [
                 cost += (140 - gap) ** 2 / 160
               }
             }
-            next.push({ wrists, cost, travel, held: [...held, ...added], added, previous, releases })
+            const signature = distinct ? (previous.signature ?? '') + ';' +
+              added.map(n => n.id + ':' + slotFor(n)).join(',') : undefined
+            next.push({ wrists, cost, travel, held: [...held, ...added], added, previous, releases, signature })
           }
           count--
         }
@@ -241,16 +272,19 @@ export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = [
     beam = []
     const seen = new Set<string>()
     for (const state of next) {
-      const signature = sides.map(side => Math.round((state.wrists[side]?.x ?? -9999) / 6)).join('/') +
+      const signature = distinct ? state.signature! : sides.map(side => Math.round((state.wrists[side]?.x ?? -9999) / 6)).join('/') +
         ':' + state.held.map(slotFor).join('')
       if (!seen.has(signature)) {
         seen.add(signature)
         beam.push(state)
-        if (beam.length === 14) break
+        if (beam.length === beamWidth) break
       }
     }
   }
-  const best = beam[0]
+  return (distinct ? beam : beam.slice(0, 1)).map(reconstruct)
+}
+
+function reconstruct(best: State): Plan {
   const anchors: Record<Side, Anchor[]> = { left: [], right: [] }
   const assignments: Fingering[] = []
   const ends = new Map<number, number>()
