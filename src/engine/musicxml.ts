@@ -1,5 +1,7 @@
 import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xmldom'
 import { unzipSync } from 'fflate'
+import { quarterAt } from './grid.ts'
+export { quarterAt } from './grid.ts'
 import { scoreFromNotes } from './midi.ts'
 import { pedalReference } from './pedal.ts'
 import {
@@ -285,7 +287,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
           n.suggested = hint?.[2] === ' suggested' || !!n.pinHand
         }
         indices.set(item, n)
-        if (indices.size > 40000 || attacks.length > 10000) throw Error('Choose a shorter MusicXML excerpt.')
+        if (indices.size > 40000) throw Error('Choose a shorter MusicXML excerpt.')
       }
     }
     barStart += extent
@@ -457,11 +459,6 @@ export function markedXML(source: Notation, fingers: PinMap, display = false, pi
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(root)
 }
 
-export function quarterAt(score: Score, time: number) {
-  const event = score.tempos?.findLast((e) => e.time <= time) ?? { time: 0, bpm: score.bpm, quarter: 0 }
-  return event.quarter + ((time - event.time) * event.bpm) / 60
-}
-
 export function handAssignedXML(score: Score, fingers: FingeringMap) {
   for (const n of score.notes) {
     if (!fingers[n.id])
@@ -539,8 +536,8 @@ export function midiStaff(n: Source, fingers: FingeringMap): 1 | 2 {
 export function notationFor(score: Score, fingers: FingeringMap): Notation {
   if (score.notation) return score.notation
   const grid = 8
-  const [beats, beatType] = score.meter ?? [4, 4]
-  const bar = Math.max(1, Math.round((beats * 4 * grid) / beatType))
+  const changes = (score.meters ?? []).map((m) => ({ ...m, tick: Math.round(m.quarter * grid) }))
+  const initialMeter = changes.length ? [4, 4] : (score.meter ?? [4, 4])
   const precise = (t: number) => quarterAt(score, t) * grid
   const ticks = (t: number) => Math.round(precise(t))
   const idList: number[] = []
@@ -567,8 +564,33 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
   }
   // The damper can remain down after the last written note.
   const pedalEnd = precise(score.pedal?.at(-1)?.end ?? 0)
-  const count = Math.ceil(Math.max(pedalEnd - 1e-7, ...notes.map((n) => n.end)) / bar)
-  if (!Number.isFinite(count) || count > 1200) throw Error('Choose a shorter excerpt to engrave.')
+  const lastTick = notes.reduce((end, n) => Math.max(end, n.end), pedalEnd - 1e-7)
+  const boundaries = [0]
+  const signatures: string[] = []
+  let change = -1
+  while (boundaries.at(-1)! < lastTick) {
+    if (boundaries.length > 1200) throw Error('Choose a shorter excerpt to engrave.')
+    const tick = boundaries.at(-1)!
+    while (changes[change + 1]?.tick <= tick) change++
+    const beats = changes[change]?.beats ?? initialMeter[0],
+      unit = changes[change]?.unit ?? initialMeter[1]
+    signatures.push('<time><beats>' + beats + '</beats><beat-type>' + unit + '</beat-type></time>')
+    const next = Math.min(
+      tick + Math.max(1, Math.round((beats * 4 * grid) / unit)),
+      changes[change + 1]?.tick ?? Infinity,
+    )
+    if (!Number.isFinite(next)) throw Error('Invalid meter.')
+    boundaries.push(next)
+  }
+  const count = signatures.length
+  const barAt = (tick: number) =>
+    Math.max(
+      0,
+      Math.min(
+        count - 1,
+        boundaries.findLastIndex((start) => start <= tick),
+      ),
+    )
   const keyAt = (tick: number) =>
     score.keys?.findLast((k) => k.quarter * grid <= tick) ?? { fifths: 0, minor: false }
   const spell = (n: (typeof notes)[number]) => {
@@ -599,8 +621,8 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
   const directions = Array.from({ length: count }, () => '')
   function pedalDirection(t: number, kind: 'start' | 'stop' | 'change' | 'lift') {
     const tick = precise(t)
-    const measure = Math.min(count - 1, Math.floor((tick + 1e-8) / bar))
-    const offset = Math.max(0, tick - measure * bar).toFixed(8)
+    const measure = barAt(tick + 1e-8)
+    const offset = Math.max(0, tick - boundaries[measure]).toFixed(8)
     // Closely spaced release/press pairs share one printed retake, while
     // the two playback commands retain their independent times.
     if (kind === 'lift') {
@@ -637,12 +659,19 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
     if (line === -1) line = staff.length
     staff[line] = n.end
     lineOf.set(group, line)
-    for (let i = Math.floor(n.start / bar); i * bar < n.end; i++) bars[i].push(group)
+    for (let i = barAt(n.start); i < count && boundaries[i] < n.end; i++) bars[i].push(group)
   }
   bars.forEach((batch, b) => {
-    const from = b * bar,
-      end = from + bar
-    xml += '<measure number="' + (b + 1) + '">'
+    const from = boundaries[b],
+      end = boundaries[b + 1],
+      bar = end - from
+    xml +=
+      '<measure number="' +
+      (score.barNumbers?.[b] ?? String(b + 1))
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;') +
+      '">'
     const key = keyAt(from)
     const keyXML =
       '<key><fifths>' + key.fifths + '</fifths><mode>' + (key.minor ? 'minor' : 'major') + '</mode></key>'
@@ -652,15 +681,17 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
         grid +
         '</divisions>' +
         keyXML +
-        '<time><beats>' +
-        beats +
-        '</beats><beat-type>' +
-        beatType +
-        '</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><sound tempo="' +
+        signatures[b] +
+        '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><sound tempo="' +
         (score.tempos?.[0]?.bpm ?? score.bpm) +
         '"/>'
-    else if (key.fifths !== keyAt(from - bar).fifths || key.minor !== keyAt(from - bar).minor)
-      xml += '<attributes>' + keyXML + '</attributes>'
+    else {
+      const previous = keyAt(boundaries[b - 1])
+      const keyChange = key.fifths !== previous.fifths || key.minor !== previous.minor
+      const meterChange = signatures[b] !== signatures[b - 1]
+      if (keyChange || meterChange)
+        xml += '<attributes>' + (keyChange ? keyXML : '') + (meterChange ? signatures[b] : '') + '</attributes>'
+    }
     for (const ev of score.tempos ?? []) {
       if (ev.quarter === 0) continue
       const offset = ev.quarter * grid - from
@@ -734,7 +765,7 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
     xml += '</measure>'
   })
   const staffHands = Object.fromEntries(notes.map((n) => [n.id, n.staff === 2 ? 'left' : 'right'] as const))
-  const barQuarters = Array.from({ length: count + 1 }, (_, i) => (i * bar) / grid)
+  const barQuarters = boundaries.map((t) => t / grid)
   return {
     xml: xml + '</part></score-partwise>',
     barQuarters,
@@ -743,5 +774,120 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
     pins: {},
     staffHands,
     labels,
+  }
+}
+
+// Index the written measures once. Page changes clone just the requested
+// measures, carrying forward staff state without disturbing the original tree.
+export function indexMeasures(source: Notation) {
+  const root = parse(source.xml)
+  let index = 0
+  const parts = children(root, 'part').map((part) => {
+    const state = new Map<string, XmlElement>()
+    const bars = children(part, 'measure').map((measure) => {
+      const inherited = new Map(state)
+      for (const attrs of children(measure, 'attributes')) {
+        for (const node of children(attrs)) {
+          if (
+            ['divisions', 'key', 'time', 'staves', 'clef', 'staff-details', 'transpose'].includes(
+              node.localName!,
+            )
+          )
+            state.set(node.localName + '/' + (node.getAttribute('number') ?? '1'), node)
+        }
+      }
+      const ids = descendants(measure, 'note')
+        .filter((n) => one(n, 'pitch'))
+        .map(() => source.noteIds[index++])
+      return { measure, inherited, ids }
+    })
+    return { part, bars }
+  })
+  return (first: number, last: number, bpm: number, sustain = false): Notation => {
+    const excerpt = root.cloneNode(false) as XmlElement
+    const doc = root.ownerDocument!
+    const noteIds: number[] = []
+    for (const node of children(root)) if (node.localName !== 'part') excerpt.appendChild(node.cloneNode(true))
+    for (const { part, bars } of parts) {
+      const copy = part.cloneNode(false) as XmlElement
+      excerpt.appendChild(copy)
+      const slice = bars.slice(first, last + 1)
+      for (const [i, { measure, ids, inherited }] of slice.entries()) {
+        const bar = measure.cloneNode(true) as XmlElement
+        copy.appendChild(bar)
+        noteIds.push(...ids)
+        if (i === 0 && first > 0) {
+          const firstNode = children(bar).find((n) => n.localName !== 'print')
+          const attrs = firstNode?.localName === 'attributes' ? firstNode : doc.createElement('attributes')
+          if (attrs !== firstNode) bar.insertBefore(attrs, bar.firstChild)
+          const order = [
+            'divisions',
+            'key',
+            'time',
+            'staves',
+            'part-symbol',
+            'instruments',
+            'clef',
+            'staff-details',
+            'transpose',
+          ]
+          for (const node of inherited.values()) {
+            if (
+              children(attrs, node.localName!).some(
+                (n) => (n.getAttribute('number') ?? '1') === (node.getAttribute('number') ?? '1'),
+              )
+            )
+              continue
+            const next = children(attrs).find(
+              (n) => order.indexOf(n.localName!) > order.indexOf(node.localName!),
+            )
+            attrs.insertBefore(node.cloneNode(true), next ?? null)
+          }
+          if (part === parts[0].part) {
+            const tempo = doc.createElement('sound')
+            tempo.setAttribute('tempo', String(bpm))
+            if (sustain) {
+              const direction = doc.createElement('direction')
+              const type = doc.createElement('direction-type')
+              const mark = doc.createElement('pedal')
+              mark.setAttribute('type', 'start')
+              mark.setAttribute('line', 'yes')
+              type.appendChild(mark)
+              direction.appendChild(type)
+              const sound = doc.createElement('sound')
+              sound.setAttribute('damper-pedal', 'yes')
+              direction.appendChild(sound)
+              bar.insertBefore(direction, attrs.nextSibling)
+            }
+            bar.insertBefore(tempo, attrs.nextSibling)
+          }
+        }
+      }
+      // An incoming tied note becomes the opening attack of an isolated
+      // passage. Keep internal ties, including those spanning multiple bars.
+      const pending = new Map<string, XmlElement[]>()
+      for (const note of descendants(copy, 'note')) {
+        const key = ['staff', 'voice', 'step', 'alter', 'octave'].map((k) => value(note, k)).join('/')
+        const ties = [...descendants(note, 'tie'), ...descendants(note, 'tied')]
+        const ends = ties.filter((n) => n.getAttribute('type') === 'stop')
+        if (ends.length && !pending.delete(key)) for (const tag of ends) tag.parentNode?.removeChild(tag)
+        const starts = ties.filter((n) => n.getAttribute('type') === 'start')
+        if (starts.length) pending.set(key, starts)
+      }
+      for (const tags of pending.values()) for (const tag of tags) tag.parentNode?.removeChild(tag)
+    }
+    const barQuarters = source.barQuarters.slice(first, last + 2).map((q) => q - source.barQuarters[first])
+    const ids = new Set(noteIds)
+    const subset = <T>(values: Record<number, T>) =>
+      Object.fromEntries(Object.entries(values).filter(([id]) => ids.has(+id)))
+    return {
+      xml: serialize(excerpt),
+      barQuarters,
+      noteIds,
+      labels: subset(source.labels),
+      staffHands: subset(source.staffHands),
+      fingers: subset(source.fingers),
+      pins: subset(source.pins),
+    }
   }
 }

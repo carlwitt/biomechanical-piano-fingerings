@@ -6,7 +6,7 @@ import { STRIDE, valueAt, type Measures } from './stress.ts'
 
 // Validate the final replay independently of the optimizer's stopping rules.
 // A failed solution remains inspectable and keeps all real keyboard strikes.
-export function validate(data: Measures, motions: HandMotion[], attacksMatched: boolean) {
+export function validate(data: Measures, motions: HandMotion[], attacksMatched: boolean, armReachable = true) {
   const peak = () => ({ value: 0, part: 0, frame: 0 })
   const peaks = { digit: peak(), palm: peak(), wrist: peak() }
   let collisionFrames = 0,
@@ -57,9 +57,10 @@ export function validate(data: Measures, motions: HandMotion[], attacksMatched: 
     if (fast) accelerationFrames++
     if (collision) collisionFrames++
   }
-  const motionPassed = !(collisionFrames || accelerationFrames || angularViolations || invalidCoordinates)
+  const motionPassed = armReachable && !(collisionFrames || accelerationFrames || angularViolations || invalidCoordinates)
   return {
     motionPassed,
+    armReachable,
     attacksMatched,
     passed: motionPassed && attacksMatched,
     collisionFree: !collisionFrames,

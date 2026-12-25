@@ -7,7 +7,7 @@ import { Keyboard, keys, keyFor, surfaceAt, travelAt, WIDTH } from '../src/engin
 import type { Pad } from '../src/engine/keyboard.ts'
 import { readMidi, scoreFromNotes, writeMidi } from '../src/engine/midi.ts'
 import { poseAt } from '../src/engine/motion.ts'
-import { compare, simulate } from '../src/engine/simulate.ts'
+import { compare, planningSettings, simulate, solve } from '../src/engine/simulate.ts'
 import { defaults, distance } from '../src/engine/types.ts'
 import { assess, compareGrades } from '../src/engine/assessment.ts'
 import { plan } from '../src/engine/planner.ts'
@@ -124,7 +124,7 @@ for (const example of examples) test(example.name + ' reproduces all attacks via
   assert.equal(asCsv(s).trim().split('\n').length, 1 + example.notes.length)
 })
 
-test('one-handed scales pass the thumb, and octave search can improve on a viable 1 and 5', () => {
+test('one-handed scales pass the thumb and octave search accounts for arm effort', () => {
   const pitches = [60,62,64,65,67,69,71,72,71,69,67,65,64,62,60]
   const scale = scoreFromNotes('one-octave scale', 90, pitches.map((pitch, i) => ({
     pitch, start: i / 3, end: (i + (i === 14 ? 2 : .94)) / 3, velocity: 62 + Math.min(i, 14 - i) * 4,
@@ -135,12 +135,21 @@ test('one-handed scales pass the thumb, and octave search can improve on a viabl
     assert.equal(s.quality.matched, 15)
     assert.deepEqual(s.strikes.slice(0, 8).map(n => n.finger), mode === 'left' ? [5,4,3,2,1,3,2,1] : [1,2,3,1,2,3,4,5])
     const score = chord(60, 72), settings = { ...defaults, mode }
-    const original = simulate(score, settings, plan(score.notes, settings))
+    // Keep the solo planner's reference scale fixed so its anchor is
+    // identical to the automatic seed. Replay at the requested hand size.
+    const original = simulate(score, settings, plan(score.notes, planningSettings(settings)))
     assert.deepEqual(original.strikes.map(n => n.finger).sort(), [1, 5])
     const octave = simulate(score, settings)
     assert.ok(assess(octave).possible)
-    assert.deepEqual(octave.strikes.map(n => n.finger).sort(), [1, 4])
-    assert.ok(compareGrades(assess(octave), assess(original)) < 0)
+    const fourth = solve(score, settings, Object.fromEntries(score.notes.map((n, i) =>
+      [n.id, { side: mode, finger: i === (mode === 'left' ? 0 : 1) ? 4 : 1 }])))
+    assert.ok(assess(fourth).possible)
+    assert.deepEqual(fourth.strikes.map(n => n.finger).sort(), [1, 4])
+    assert.deepEqual(octave.strikes.map(n => n.finger).sort(), [1, 5])
+    assert.ok(octave.body.summary.rmsWrist < fourth.body.summary.rmsWrist)
+    assert.ok(octave.body.summary.penalty < fourth.body.summary.penalty)
+    assert.ok(compareGrades(assess(octave), assess(fourth)) < 0)
+    assert.ok(compareGrades(assess(octave), assess(original)) <= 0)
   }
 })
 

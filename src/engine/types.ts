@@ -44,12 +44,14 @@ export interface Score {
   bpm: number
   name: string
 }
+export const solveLimits = { seconds: 600, notes: 10000 }
 export interface Settings {
   mode: Mode
   scale: number
   lockStaffHands?: boolean
+  armInertia?: boolean
 }
-export const defaults: Settings = { mode: 'both', scale: 1.06, lockStaffHands: true }
+export const defaults: Settings = { mode: 'both', scale: 1, lockStaffHands: true }
 export function requiredHand(note: Source, settings: Settings): Side | undefined {
   if (settings.mode !== 'both') return settings.mode
   if (note.handPin) return note.handPin

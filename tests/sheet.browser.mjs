@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,6 +44,11 @@ try {
   await snap(full ? 'sheetfull' : 'sheet')
   assert.equal(count, full ? 1492 : 89)
   assert.equal(await text('feasible'), 'Possible')
+  assert.match(await text('comfort'), /^Ergonomics \d+%$/)
+  assert.doesNotMatch(await text('score-readout'), /pts|Type 1|L \/ R|MIDI error|presses|\/ 100/)
+  assert.doesNotMatch(await text('footer-controls'), /Mean onset error|Wrist travel/)
+  assert.match(await page.getAttribute('#entry-hand', 'title'), /1–5/)
+  assert.match(await label(0).getAttribute('title'), /Bar 1 · 1/)
   if (full) {
     await label(1491).click()
     assert.equal(await text('note-name'), 'A♭6')
@@ -100,7 +106,7 @@ try {
     assert.match(await text('feasible'), /Unscored/)
     await calculate()
     assert.match(await text('feasible'), /Impossible/)
-    assert.match(await text('comfort'), /same finger/)
+    assert.match(await text('comfort'), /Bar 1 · 1.*same finger/)
     assert.match(await text('matches'), /89 \/ 89/)
     await page.click('#undo-finger')
     assert.equal(await text('feasible'), 'Possible')
@@ -119,6 +125,7 @@ try {
     await press('4')
     assert.equal(await pinned(), 0)
     await page.setInputFiles('#upload', 'examples/study.musicxml')
+    await page.click('#solve-all')
     await page.waitForFunction(
       () =>
         document.querySelector('#annotations').childElementCount === 12 &&
@@ -134,7 +141,7 @@ try {
     assert.equal(await label(1).innerText(), '5')
     await press('Enter')
     await page.waitForSelector('#auto-fingers:enabled')
-    assert.match(await text('comfort'), /same finger/)
+    assert.match(await text('comfort'), /Bar 1 · 1.*same finger/)
     assert.equal(await page.isDisabled('#restore-best'), true)
     await page.click('#pin-current')
     assert.equal(await pinned(), 2)
@@ -143,14 +150,15 @@ try {
     assert.equal(await text('note-name'), 'C3')
     await label(3).click()
     assert.equal(await text('note-name'), 'D4')
-    const best = Number((await text('comfort')).split(' ')[1])
+    const best = parseInt((await text('comfort')).split(' ')[1])
     await choose('R4')
     await calculate()
     assert.equal(await text('feasible'), 'Possible')
     assert.equal(await label(3).innerText(), '4')
-    assert.ok(Number((await text('comfort')).split(' ')[1]) < best)
-    assert.match(await text('best-score'), /−/)
+    assert.ok(parseInt((await text('comfort')).split(' ')[1]) < best)
+    assert.match(await text('best-score'), /^Best \d+%/)
     await snap('sheetedit')
+    await page.click('#export')
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-xml')])
     assert.match(download.suggestedFilename(), /\.musicxml$/)
     const xml = await readFile(await download.path(), 'utf8')
@@ -160,7 +168,7 @@ try {
     assert.equal(await page.locator('#report tr').nth(3).locator('td').nth(3).innerText(), 'R4')
     await page.locator('#report-dialog [data-close]').last().click()
     await page.click('#auto-fingers')
-    assert.notEqual(await text('comfort'), 'Ergonomics ' + best + ' / 100')
+    assert.notEqual(await text('comfort'), 'Ergonomics ' + best + '%')
     await page.click('#restore-best')
     assert.equal(await label(3).innerText(), '2')
     await page.click('#find-best')
@@ -171,6 +179,8 @@ try {
       mimeType: 'application/xml',
       buffer: Buffer.from(xml),
     })
+    await page.click('#solve-all')
+    await page.waitForSelector('#export:enabled')
     await page.waitForFunction(
       () =>
         document.querySelector('#piece-name').textContent === 'edited.musicxml' &&
@@ -204,8 +214,8 @@ try {
     assert.equal(await pinned(), 3)
     const beforePreview = await text('best-score')
     await page.click('#alternatives')
-    await page.fill('#passage-start', '0')
-    await page.fill('#passage-end', '1.8')
+    await page.selectOption('#passage-start', { label: '1' })
+    await page.selectOption('#passage-end', { label: '1' })
     await page.click('#compare-passages')
     await page.waitForSelector('#alternative-results tr')
     await page.locator('#cancel-search').waitFor({ state: 'hidden' })
@@ -233,8 +243,14 @@ try {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.waitForTimeout(300)
     await snap('sheetmobile')
+    assert.ok(await page.evaluate(() => document.getElementById('speed').getBoundingClientRect().right <=
+      document.getElementById('view-switch').getBoundingClientRect().left))
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
-    await page.goto(new URL('../examples/study.simulated.html', import.meta.url).href)
+    // Exercise a freshly generated standalone replay from this build.
+    execFileSync(process.execPath, [
+      '--experimental-strip-types', 'scripts/simulate.ts', 'examples/study.musicxml', 'dist/study.simulated.mid',
+    ])
+    await page.goto(new URL('../dist/study.simulated.html', import.meta.url).href)
     await page.waitForSelector('#export:enabled')
     await page.waitForSelector('#auto-fingers:enabled')
     assert.equal(await page.isVisible('#sheet'), true)

@@ -1,10 +1,11 @@
+import { upperBody } from './upper-body.ts'
 import { StressRecorder } from './stress.ts'
 import { Keyboard, ON, strokeTime } from './keyboard.ts'
 import { keyBodiesOf } from './collisions.ts'
 import { motionFor, poseAt, padsOf, restoreHolds, HZ, type HandMotion } from './motion.ts'
-import { alternativePlans, plan, type Plan } from './planner.ts'
+import { alternativePlans, FingeringError, plan, type Plan } from './planner.ts'
 import { optimize } from './trajectory.ts'
-import { clamp, defaults, sides } from './types.ts'
+import { clamp, defaults, sides, solveLimits } from './types.ts'
 import type { Source, Strike, Score, Settings, PedalSpan, Note, PinMap } from './types.ts'
 import { assess, compareGrades } from './assessment.ts'
 import { pedalTiming } from './pedal.ts'
@@ -78,10 +79,10 @@ export function compare(notes: Source[], strikes: Strike[], pedal?: PedalSpan[])
     sounding: matched ? sounding / matched : null, duration: matched ? duration * 1000 / matched : null, velocity: matched ? velocity / matched : null }
 }
 
-// Keep the solo fingering prior at its reference hand size. The full
+// The solo fingering prior was calibrated at 106% hand scale. The full
 // inverse kinematics and replay always use the requested scale.
 export function planningSettings(settings: Settings) {
-  return { ...settings, scale: settings.mode === 'both' ? settings.scale : settings.scale / defaults.scale }
+  return { ...settings, scale: settings.mode === 'both' ? settings.scale : settings.scale / 1.06 }
 }
 
 // Compare both hands around changes. Leave context on both sides for
@@ -123,7 +124,7 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, progress?
   progress?.('Evaluating initial fingering')
   let best = replay(score, settings, seed, progress)
   let grade = assess(best)
-  if (score.notes.every(n => pins?.[n.id]?.finger)) return best
+  if (score.notes.every(n => pins?.[n.id]?.finger)) return condition(best, progress)
 
   const seen = new Set([signature(seed)])
   function consider(proposal: Plan) {
@@ -169,6 +170,33 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, progress?
     if (seen.size >= limit) break
     consider(candidate)
   }
+  // The beam can prune all paths with an alternative opening finger before
+  // their later contacts are known. Compare bounded single-note changes while
+  // keeping every other assignment and all explicit pins fixed.
+  if (end <= 6 && best.solution.assignments.length === score.notes.length) {
+    progress?.('Checking opening-finger alternatives')
+    const opening = sides.flatMap(side => best.solution.assignments.find(n => n.side === side) ?? [])
+    for (const note of opening) {
+      if (pins?.[note.id]?.finger) continue
+      const next = best.solution.assignments.find(n => n.side === note.side && n.start > note.start + .012)
+      if (next?.pitch === note.pitch) continue
+      for (const finger of [note.finger + 1, note.finger - 1]) {
+        if (finger < 1 || finger > 5) continue
+        const fixed: PinMap = Object.fromEntries(best.solution.assignments.map(n =>
+          [n.id, { ...pins?.[n.id], side: n.side, finger: n.finger, overrideStaff: !!n.handPin }]))
+        fixed[note.id] = { ...fixed[note.id], side: note.side, finger }
+        let candidate: Plan
+        try {
+          candidate = plan(score.notes, forecast, score.pedal, undefined, fixed, score.unisons)
+        } catch (e) {
+          if (e instanceof FingeringError) continue
+          throw e
+        }
+        consider(candidate)
+      }
+    }
+  }
+  best = condition(best, progress)
   best.search.fingerings = seen.size
   progress?.('Selected best result from ' + seen.size + ' fingerings')
   return best
@@ -180,13 +208,13 @@ export function choosePlan(score: Score, settings: Settings, pins?: PinMap) {
 
 function checkSize(score: Score) {
   const end = score.notes.reduce((t, n) => Math.max(t, n.end), score.pedal?.at(-1)?.end ?? 0)
-  if (!Number.isFinite(end) || end > 600 || score.notes.length > 10000)
+  if (!Number.isFinite(end) || end > solveLimits.seconds || score.notes.length > solveLimits.notes)
     throw Error('Choose a shorter excerpt, up to 10 minutes and 10,000 notes.')
   return end
 }
 
 export function simulate(score: Score, settings: Settings = defaults, proposal?: Plan, progress?: Progress): Result {
-  return proposal ? replay(score, settings, proposal, progress) : solve(score, settings, undefined, progress)
+  return proposal ? condition(replay(score, settings, proposal, progress), progress) : solve(score, settings, undefined, progress)
 }
 
 function replay(score: Score, settings: Settings, solution: Plan, progress?: Progress): Result {
@@ -231,11 +259,34 @@ function replay(score: Score, settings: Settings, solution: Plan, progress?: Pro
   return compareGrades(grade, assess(clearance)) < 0 ? requested : clearance
 }
 
+// Evaluate an arm-inertia trajectory on the selected fingering. Keep the
+// original contact solution if the longer smoothing window spoils the replay.
+function condition(original: Result, progress?: Progress) {
+  const { score, settings, solution, motions, search } = original
+  if (settings.armInertia === false || !motions.length) return original
+  const end = checkSize(score)
+  const prior = assess(original)
+  // A wide window can disturb sustained contacts. On short excerpts,
+  // back off once before keeping the initial path.
+  for (const strength of end <= 12 ? [1, .25] : [1]) {
+    progress?.(strength === 1 ? 'Comparing wrist motion with arm inertia' : 'Trying gentler wrist smoothing')
+    const fresh = motions.map(m => ({ ...m, controls: [], frames: undefined, firstFrame: undefined }))
+    const candidate = run(score, settings, solution, fresh, end, search.restored, progress, strength)
+    const next = assess(candidate)
+    const order = compareGrades(next, prior)
+    if (next.possible && (order < 0 || (order === 0 && candidate.body.summary.penalty < original.body.summary.penalty))) {
+      candidate.search = { ...search, smoothed: true }
+      return candidate
+    }
+  }
+  return original
+}
+
 function run(score: Score, settings: Settings, solution: Plan, motions: HandMotion[],
-  end: number, restored: boolean, progress?: Progress) {
+  end: number, restored: boolean, progress?: Progress, inertiaScale = 0) {
   const duration = Math.ceil((end + .18) * 10) / 10
   progress?.('Optimizing joint trajectories')
-  optimize(motions,duration)
+  optimize(motions, duration, inertiaScale)
   const frames = Math.ceil(duration * HZ) + 1
   progress?.('Refining collision clearance and acceleration')
   refine(motions,frames)
@@ -265,10 +316,12 @@ function run(score: Score, settings: Settings, solution: Plan, motions: HandMoti
   progress?.('Validating note accuracy, joint limits and motion')
   const matched = compare(score.notes, strikes, score.pedal)
   const quality = { ...matched, sharedShortfallMs: sharedShortfallMs(score, matched.pairs) }
-  const viability = validate(recorder.data, motions, quality.matched === score.notes.length && !quality.extra.length)
+  const body = upperBody(motions, duration)
+  const viability = validate(recorder.data, motions,
+    quality.matched === score.notes.length && !quality.extra.length, body.summary.reachable)
   const contacts = contactLoads(board, motions)
-  const search = { fingerings: 1, restored, adjusted: false }
-  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality, contacts, search,
+  const search = { fingerings: 1, restored, adjusted: false, smoothed: inertiaScale > 0 }
+  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality, contacts, search, body,
     pedaling: pedalTiming(score),
     measures: recorder.data, viability }
 }

@@ -34,7 +34,7 @@ try {
   await checkWidth()
   await page.locator('a').click()
   await page.waitForSelector('#export:enabled', { timeout: 30000 })
-  assert.equal(await page.locator('#now').innerText(), '0:02.669')
+  assert.equal(await page.locator('#sample-time').innerText(), '0:02.669')
   assert.equal(await page.locator('#measure-zoom').getAttribute('aria-pressed'), 'true')
   await checkWidth()
   await snap('transfer-mobile')
@@ -51,7 +51,12 @@ try {
   await page.click('#show-sheet')
   const flat = page.locator('#annotations button[data-id="18"]')
   assert.equal(await flat.innerText(), '3')
-  const comfort = async () => Number((await page.locator('#comfort').innerText()).split(' ')[1])
+  const comfort = async () => {
+    const field = page.locator('#comfort')
+    const precise = parseFloat(await field.getAttribute('title'))
+    assert.equal(await field.innerText(), 'Ergonomics ' + Math.round(precise) + '%')
+    return precise
+  }
   const revised = await comfort()
   await flat.click()
   await page.keyboard.press('1')

@@ -2,6 +2,7 @@ import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay'
 import { assess, choicesOf, compareGrades } from '../engine/assessment.ts'
 import { importedFingers } from '../engine/ergonomics.ts'
 import { fingeringSignature, pinsFor } from '../engine/explore.ts'
+import { barTimes } from '../engine/book.ts'
 import { markedXML, notationFor } from '../engine/musicxml.ts'
 import type { Result } from '../engine/simulate.ts'
 import {
@@ -18,7 +19,8 @@ import {
   type Side,
 } from '../engine/types.ts'
 import Simulator from '../worker.ts?worker&inline'
-import { formatTime } from './roll.ts'
+import { musicalClock } from '../engine/grid.ts'
+import { percent, showComfort } from './score.ts'
 import { pedalStaff } from './pedals.ts'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -40,6 +42,7 @@ export function sheetMusic(
     page = $('page'),
     engraving = $('engraving'),
     labels = $('annotations')
+  let clock: ReturnType<typeof musicalClock>
   let automatic: Trial,
     initial: Result,
     best: Trial | undefined,
@@ -132,7 +135,7 @@ export function sheetMusic(
     const shared = sharedLabel(n.id)
     $('note-name').textContent = source?.labels[n.id] ?? pitchName(n.pitch)
     $('note-name').title =
-      'Note ' + (selected + 1) + ' · ' + formatTime(n.start, 3) + (shared ? ' · ' + shared : '')
+      'Note ' + (selected + 1) + ' · ' + clock.label(n.start) + (shared ? ' · ' + shared : '')
     const f = draft[n.id]
     const side = entryHand(n.id)
     const locked = lockedHand()
@@ -148,17 +151,21 @@ export function sheetMusic(
     }
     const fixed = !!pins[n.id]
     const count = Object.keys(pins).length
+    $('pin-count').hidden = !count
     $('pin-count').textContent = count + ' pinned'
     const pin = button('pin-current')
     pin.textContent = fixed ? 'Unpin' : 'Pin'
     pin.disabled = !!job || !f
     pin.setAttribute('aria-pressed', String(fixed))
     pin.title = fixed
-      ? 'Release ' + (pins[n.id].finger ? digit(f) : pins[n.id].side + ' hand') + ' (Delete)'
+      ? 'Release ' + (pins[n.id].finger ? digit(f) : pins[n.id].side + ' hand') + ' (Delete, Backspace or 0)'
       : 'Pin the displayed finger ' + digit(f)
     for (const [el, choice] of buttons) {
       el.setAttribute('aria-pressed', String(digit(choice) === digit(f)))
       el.disabled = !!job || (!!locked && choice.side !== locked)
+      const shortcut = choice.side === side ? String(choice.finger) : digit(choice)[0] + ' then ' + choice.finger
+      el.title = 'Pin ' + choice.side + ' finger ' + choice.finger +
+        (locked && choice.side !== locked ? ' · Hand locked' : ' (' + shortcut + ')')
     }
     button('note-prev').disabled = selected === 0
     button('note-next').disabled = selected === initial.score.notes.length - 1
@@ -168,13 +175,12 @@ export function sheetMusic(
     button('score-fingers').textContent = job && !searching ? 'Cancel' : 'Score fingering'
     button('auto-fingers').disabled = !!job
     button('auto-fingers').textContent = count ? 'Clear pins' : 'Auto'
-    button('save-xml').disabled = !source
     button('find-best').textContent = searching ? 'Stop search' : 'Search'
     button('find-best').disabled = !!job && !searching
     button('restore-best').disabled = !!job || !bestFit
     button('restore-best').textContent = bestFit && bestFit !== best ? 'Use best fit' : 'Use best'
     button('restore-best').title = bestFit
-      ? 'Best with these pins · ' + bestFit.grade.comfort.toFixed(1) + ' / 100'
+      ? 'Best with these pins · ' + percent(bestFit.grade.comfort)
       : 'No feasible result yet for these pins'
     const state = $('feasible')
     state.className = !grade ? 'draft' : grade.possible ? '' : 'bad'
@@ -185,36 +191,23 @@ export function sheetMusic(
       : grade.possible
         ? 'Possible'
         : 'Impossible in model'
-    $('comfort').textContent = grade?.possible
-      ? 'Ergonomics ' + grade.comfort.toFixed(1) + ' / 100'
-      : grade?.reason || 'Replay unchanged'
-    const delta =
-      grade?.possible && best && grade.sharedShortfallMs === best.grade.sharedShortfallMs
-        ? grade.comfort - best.grade.comfort
-        : undefined
-    $('best-score').textContent =
-      (best
-        ? 'Best ' +
-          best.grade.comfort.toFixed(1) +
-          (delta === undefined ? '' : ' · ' + (delta < 0 ? '−' : '') + Math.abs(delta).toFixed(1) + ' pts')
-        : 'No feasible solution yet') +
-      (grade?.sharedShortfallMs ? ' · Shared holds short by ' + grade.sharedShortfallMs + ' ms' : '') +
-      (grade?.possible && grade.fidelityError ? ' · MIDI error ' + grade.fidelityError.toFixed(2) : '') +
-      (seen.size > 1 && automatic.grade.possible ? ' · Auto ' + automatic.grade.comfort.toFixed(1) : '') +
-      ' · ' +
-      seen.size +
-      ' tested'
+    showComfort($('comfort'), grade?.possible ? grade.comfort : undefined,
+      grade?.reason || 'Replay unchanged', 'Ergonomics ')
+    const comparison: string[] = []
+    if (!best) comparison.push('No feasible solution yet')
+    else if (seen.size > 1 || grade !== best.grade) comparison.push('Best ' + percent(best.grade.comfort))
+    if (grade?.sharedShortfallMs) comparison.push('Shared holds short by ' + grade.sharedShortfallMs + ' ms')
+    if (seen.size > 1) {
+      if (automatic.grade.possible && automatic !== best && automatic.grade !== grade)
+        comparison.push('Auto ' + percent(automatic.grade.comfort))
+      comparison.push(seen.size + ' tested')
+    }
+    $('best-score').textContent = comparison.join(' · ')
     $('sheet-hint').classList.toggle('shared', !!shared)
-    $('sheet-hint').textContent =
-      (handOverride === side ? 'Type 1–5 for the ' + handOverride + ' hand' : status) ||
-      (shared && shared + ' · ' + Math.round((n.end - n.start) * 1000) + ' ms') ||
+    $('sheet-hint').textContent = status || shared ||
       (grade && !grade.possible
-        ? grade === current.grade
-          ? 'Replay failed checks'
-          : 'Previous replay retained'
-        : locked
-          ? 'Type 1–5 · Del to unpin'
-          : 'Type 1–5 · L / R for hand · Del to unpin')
+        ? grade === current.grade ? 'Replay failed checks' : 'Previous replay retained'
+        : '')
     const failed = new Set(grade?.failed)
     for (const [id, el] of marks) {
       const f = draft[id]
@@ -251,6 +244,21 @@ export function sheetMusic(
     const x = el.offsetLeft
     if (x < paper.scrollLeft + 28 || x > paper.scrollLeft + paper.clientWidth - 38)
       paper.scrollLeft = Math.max(0, x - paper.clientWidth * 0.3)
+  }
+  const barJump = $('jump-to-bar') as HTMLSelectElement
+  let starts: number[] = []
+  barJump.onchange = () => {
+    const start = starts[barJump.selectedIndex]
+    const end = starts[barJump.selectedIndex + 1]
+    const i = initial.score.notes.findIndex((n) => n.start >= start - 1e-6 && n.start < end - 1e-6)
+    if (i >= 0) select(i)
+    else {
+      seek(start)
+      const bar = engraving.querySelector('.osmd-staffline')?.querySelectorAll('.vf-stave')[
+        barJump.selectedIndex
+      ]
+      bar?.scrollIntoView({ block: 'nearest', inline: 'center' })
+    }
   }
   function select(index: number) {
     handOverride = undefined
@@ -306,7 +314,6 @@ export function sheetMusic(
       const el = document.createElement('button')
       const choice = { side, finger }
       el.className = side
-      el.title = (side === 'right' ? 'Right' : 'Left') + ' hand · ' + finger
       el.textContent = digit(choice)
       buttons.set(el, choice)
       el.onclick = () => setPin(choice)
@@ -357,7 +364,7 @@ export function sheetMusic(
   }
   $('save-xml').onclick = () => {
     try {
-      if (source) save(markedXML(source, draft, false, pins))
+      if (initial) save(markedXML(source ?? notationFor(initial.score, current.choices), draft, false, pins))
     } catch (e) {
       notify((e as Error).message)
     }
@@ -404,7 +411,7 @@ export function sheetMusic(
         else notify(data.error)
       } else if (data.kind === 'complete') {
         status = bestFit
-          ? 'Best with pins · ' + bestFit.grade.comfort.toFixed(1) + ' / 100'
+          ? 'Best with pins · ' + percent(bestFit.grade.comfort)
           : excluded.size === before
             ? 'No new alternatives found'
             : 'No feasible result found'
@@ -506,6 +513,9 @@ export function sheetMusic(
     heads.clear()
     try {
       source ??= notationFor(score, choicesOf(initial))
+      starts=barTimes(score,source)
+      barJump.replaceChildren(...starts.slice(1).map((_,i)=>new Option(score.barNumbers?.[i]??String(i+1),String(i))))
+      barJump.selectedIndex=Math.max(0,starts.slice(0,-1).findLastIndex(s=>s<=t+.000001))
       layoutKey = pinnedLayout()
       update()
       const osmd = new OpenSheetMusicDisplay(host, {
@@ -580,7 +590,7 @@ export function sheetMusic(
         const n = score.notes[index]
         const el = document.createElement('button')
         el.dataset.id = String(id)
-        el.title = (source.labels[n.id] ?? pitchName(n.pitch)) + ' · ' + formatTime(n.start, 3)
+        el.title = (source.labels[n.id] ?? pitchName(n.pitch)) + ' · ' + clock.label(n.start)
         if (sharedLabel(id)) el.title += ' · ' + sharedLabel(id)
         el.style.left = x + 'px'
         // A single ledger line or dense chord should only use extra space
@@ -640,6 +650,10 @@ export function sheetMusic(
   function sync(time: number) {
     t = time
     if (!initial || panel.hidden) return
+    if(starts.length) {
+      const i=barJump.selectedIndex
+      if(i<0||t<starts[i]||t>=starts[i+1])barJump.selectedIndex=Math.min(starts.length-2,starts.findLastIndex(s=>s<=t+.000001))
+    }
     syncPedal?.(t)
     const active = initial.score.notes.filter((n) => n.start <= t + 0.001 && n.end > t)
     const next = new Set(active.map((n) => n.id))
@@ -667,6 +681,7 @@ export function sheetMusic(
       const saved = previews.get(result)
       cancel()
       initial = saved?.automatic.result ?? result
+      clock = musicalClock(initial.score)
       playing.clear()
       marks.clear()
       heads.clear()
@@ -676,6 +691,8 @@ export function sheetMusic(
       $('pedal-staff').hidden = true
       $('pedal-staff').replaceChildren()
       renderId++
+      starts=[]
+      barJump.replaceChildren()
       source = undefined
       layoutKey = ''
       selected = saved?.selected ?? focus ?? 0
@@ -714,6 +731,8 @@ export function sheetMusic(
         run(imported)
     },
     time: sync,
+    draft: () => ({ ...draft }),
+    busy: () => !!job,
     pins() {
       return { ...pins }
     },

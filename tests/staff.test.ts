@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { readMusicXML, markedXML } from '../src/engine/musicxml.ts'
-import { musicalGrid } from '../src/engine/grid.ts'
+import { musicalClock, musicalGrid } from '../src/engine/grid.ts'
 import { defaults } from '../src/engine/types.ts'
 import { passage } from '../src/engine/explore.ts'
 import { importedFingers } from '../src/engine/ergonomics.ts'
@@ -44,6 +44,37 @@ test('pickup, meter change and in-bar tempo change retain written bar numbers', 
     [0, 1, 2, 2.5, 3, 3.5, 3.75, 4, 4.25],
   )
   assert.equal(musicalGrid(s, 4.5)[1].bar, '12')
+  const clock = musicalClock(s)
+  assert.equal(clock.label(0), 'Bar 0 · 1')
+  assert.equal(clock.label(2.25), 'Bar 12 · 2.5')
+  assert.equal(clock.seek('12', 2.5), 2.25)
+  assert.equal(clock.label(3.75), 'Bar 13 · 2')
+  assert.equal(clock.seek('13', 2), 3.75)
+  assert.equal(clock.seek('0', 2), undefined)
+  assert.equal(clock.seek('11'), undefined)
+})
+test('fractional counts follow a tempo change inside a count and use printed labels', () => {
+  const clock = musicalClock({
+    ...score,
+    barNumbers: ['15a', '16'],
+    tempos: [
+      { quarter: 0, time: 0, bpm: 60 },
+      { quarter: 0.25, time: 0.25, bpm: 120 },
+    ],
+  })
+  assert.equal(clock.label(0.25), 'Bar 15a · 1.5')
+  assert.equal(clock.seek('15a', 1.75), 0.3125)
+  assert.equal(clock.label(0.375), 'Bar 15a · 2')
+  assert.equal(clock.label(2.375 - 1e-14), 'Bar 16 · 1')
+})
+test('the closing barline and playback tail never display a tenth count in 9/8', () => {
+  const part = { ...score, notes: [{ ...score.notes[0], end: 3.75 }], barStarts: [0, 4.5], barNumbers: ['15'] }
+  const clock = musicalClock(part)
+  assert.equal(clock.label(3.749), 'Bar 15 · 9.99')
+  assert.equal(clock.label(3.75), 'Bar 15 · end')
+  assert.equal(clock.label(4), 'Bar 15 · end')
+  assert.equal(clock.seek('15', 10), undefined)
+  assert.equal(clock.seek('15', 'end'), 3.75)
 })
 test('a hand pin overrides just one staff assignment while the finger stays free', () => {
   const id = score.notes.find((n) => n.pitch === 67)!.id

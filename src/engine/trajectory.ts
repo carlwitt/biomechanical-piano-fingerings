@@ -1,6 +1,7 @@
 import { bodiesFor, nearPairs, palmLines, palmPoint, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, limits, padRadius, rad, Rig, vector } from './hand.ts'
+import { upper } from './myo-upper.ts'
 import { closest, priorAt, targetAt, RATE, PRE } from './motion.ts'
 import type { Gesture, HandMotion, HandPose } from './motion.ts'
 import { clamp, smooth } from './types.ts'
@@ -242,7 +243,7 @@ export class Projector {
   }
 }
 const sample = vector()
-function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, passes: number) {
+function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, passes: number, inertia: number) {
   const fall = Math.min(1, (passes - pass) / 10)
   for (let i = 0; i < src.length; i++) {
     const a = src[Math.max(0, i - 1)],
@@ -252,13 +253,22 @@ function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, pass
       rest = prior[i]
     for (let k = 0; k < DOF; k++) {
       const gain = k < 6 || k === 26 ? 0.399 : 0.34
+      // Share some of the smoothing with a longer time scale for the
+      // translating mass of the arm. Re-project contacts after every pass.
+      if (inertia && k < 3) {
+        const back = src[Math.max(0, i - 4)][k]
+        const ahead = src[Math.min(src.length - 1, i + 4)][k]
+        row[k] = b[k] + fall * ((gain - inertia) * (a[k] + c[k] - 2 * b[k]) +
+          inertia * (back + ahead - 2 * b[k]) + .003 * (rest[k] - b[k]))
+        continue
+      }
       const stiffness = k < 3 ? 0.003 : k < 6 || k === 26 ? 0.005 : 0.006
       row[k] = b[k] + gain * fall * (a[k] + c[k] - 2 * b[k]) + fall * stiffness * (rest[k] - b[k])
     }
   }
 }
 
-export function optimize(motions: HandMotion[], duration: number) {
+export function optimize(motions: HandMotion[], duration: number, inertiaScale = 0) {
   if (!motions.length) return
   const n = Math.ceil(duration * RATE) + PRE * 2 + 1
   const solvers = motions.map((m) => new Projector(m))
@@ -286,7 +296,8 @@ export function optimize(motions: HandMotion[], duration: number) {
   const passes = 60
   for (let pass = 0; pass < passes; pass++) {
     for (const [j, m] of motions.entries()) {
-      smoothControls(m.controls, work[j], prior[j], pass, passes)
+      const { forearm, humerus } = upper[m.side]
+      smoothControls(m.controls, work[j], prior[j], pass, passes, inertiaScale * .06 * (forearm + .25 * humerus))
       const old = m.controls
       m.controls = work[j]
       work[j] = old

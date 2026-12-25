@@ -8,17 +8,20 @@ export function passage(score: Score, start: number, end: number): Score {
   const duration = Math.max(0, ...score.notes.map(n => n.end), score.pedal?.at(-1)?.end ?? 0)
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration)
     throw Error('Choose a passage with 0 ≤ start < end, within the piece.')
-  const notes = score.notes.filter(n => n.start < end && n.end > start).map(n => ({
+  // Tick accumulation and tempo integration can differ by a few ulps.
+  // Never synthesize a near-zero attack on the wrong side of a barline.
+  const overlaps = (n: { start: number; end: number }) => n.start < end - 1e-8 && n.end > start + 1e-8
+  const notes = score.notes.filter(overlaps).map(n => ({
     ...n, start: Math.max(n.start, start) - start, end: Math.min(n.end, end) - start,
   }))
-  if (!notes.length) throw Error('This passage contains no notes. Choose another time range.')
-  const pedal = score.pedal?.filter(p => p.start < end && p.end > start).map(p => ({
+  if (!notes.length) throw Error('This passage contains no notes. Choose different bars.')
+  const pedal = score.pedal?.filter(overlaps).map(p => ({
     start: Math.max(p.start, start) - start, end: Math.min(p.end, end) - start,
   }))
   const pedalCut = {
-    start: !!score.pedal?.some(p => p.start < start && p.end > start) ||
+    start: !!score.pedal?.some(p => p.start < start - 1e-8 && p.end > start + 1e-8) ||
       (!!score.pedalCut?.start && score.pedal?.[0]?.start === start),
-    end: !!score.pedal?.some(p => p.start < end && p.end > end) ||
+    end: !!score.pedal?.some(p => p.start < end - 1e-8 && p.end > end + 1e-8) ||
       (!!score.pedalCut?.end && score.pedal?.at(-1)?.end === end),
   }
   const shared = notes.filter(n => score.unisons?.[n.id])

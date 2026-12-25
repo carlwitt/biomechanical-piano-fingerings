@@ -44,7 +44,7 @@ button[aria-pressed=true]:not(#expand) { color: var(--mint) }
 .button.primary:hover, button.play:hover { background: #91f3e3; color: #0d1d1b }
 .divider { display: block; width: 1px; min-width: 1px; height: 17px; background: var(--line) }
 header, .brand, .header-end, .tools, .tool-group, .legend, .legend span, .hint, .transport,
-.play-controls, .sound, .clock, footer, .dialog-title, .dialog-actions, .metric { display: flex; align-items: center }
+.play-controls, .sound, .clock, footer, .dialog-title, .dialog-actions { display: flex; align-items: center }
 header { height: 68px; padding: 0 var(--inset); gap: 22px; background: #131519; border-bottom: 1px solid #2a2e36; z-index: 3; flex: none }
 .brand { gap: 9px; font-size: 22px; font-weight: 690; letter-spacing: -.95px; line-height: 1 }
 .brand svg { color: var(--mint) }
@@ -122,8 +122,9 @@ button.play { width: 40px; height: 40px; border-radius: 50% }
 #loop svg { width: 19px; height: 19px }
 .clock, #summary b, td, output { font-variant-numeric: tabular-nums }
 .clock { font-weight: 520; font-size: 14px; color: var(--muted); gap: 9px; letter-spacing: -.2px }
-#now { color: var(--text) }
-.slash { color: #555b66 }
+#now { color: var(--text); white-space: nowrap; min-width: 7em; justify-content: start }
+#sample-time { font-size: 12px }
+body:not(.measuring) #sample-time { display: none }
 #speed { font-size: 12px; gap: 8px; border-radius: 6px; border: 1px solid #373c45; background: #22262d; height: 28px; padding: 0 8px }
 #speed svg { color: #929ba9 }
 .space { flex: 1 }
@@ -144,13 +145,9 @@ input[type=range]::-moz-range-thumb { border: none; width: 11px; height: 11px; b
   clip-path: polygon(0 0,100% 0,100% 55%,50% 100%,0 55%); border-radius: 2px;
 }
 footer { flex: none; padding: 0 calc(var(--inset) + 2px); gap: 17px; height: 50px; color: var(--sub); font-size: 12px }
-footer .divider { height: 13px }
 footer button { font-size: 12px; height: 32px }
-.metric { gap: 6px }
-.metric strong { font-weight: 520; color: #cbd0da }
 #quality svg { color: var(--mint); width: 15px }
 #quality.bad svg, .bad { color: var(--bad) }
-#results { margin-left: auto }
 #results svg:last-child { color: var(--muted); margin-left: -4px }
 body.expanded #roll, body.expanded footer { display: none }
 body.expanded #dock { margin-bottom: 14px }
@@ -207,7 +204,7 @@ tbody tr:hover, tbody tr:focus { background: #ffffff08 }
   .brand svg { width: 25px }
   .header-end { gap: 7px }
   .header-end .button { width: 35px; height: 35px; padding: 0 }
-  .header-end .button span, #demo, #pieces svg:first-child, .hint, #volume, #settings span, footer .divider, .metric { display: none }
+  .header-end .button span, #demo, #pieces svg:first-child, .hint, #volume, #settings span { display: none }
   #help { margin: 0 }
   .transport { padding: 0 12px; gap: 10px }
   .play-controls { gap: 2px }
@@ -231,8 +228,10 @@ tbody tr:hover, tbody tr:focus { background: #ffffff08 }
   .play-controls .icon, #mute { width: 25px }
   .play-controls { gap: 2px }
   .transport { gap: 7px; height: 54px; padding: 0 8px }
-  .transport .divider, .clock .slash, #duration { display: none }
+  .transport .divider, .clock #sample-time { display: none }
   .clock { font-size: 12px }
+  #now { min-width: 0 }
+  .transport .picker { flex: none }
   button.play { width: 33px; height: 33px }
   #speed { padding: 0 5px; gap: 2px }
   .finger { font-size: 10px; width: 19px; height: 19px; margin: -9.5px }
@@ -422,8 +421,8 @@ body.expanded .sound { margin-left: auto }
 #alternatives-dialog { width: min(1120px, 94vw) }
 #passage-range { display: flex; flex-wrap: wrap; gap: 12px 20px }
 #passage-range label { display: flex; align-items: center; gap: 8px; color: var(--sub) }
-#passage-range input {
-  width: 8em; padding: 7px; background: #15181f; border: 1px solid #444c59; border-radius: 5px;
+#passage-range select {
+  width: 7em; font: inherit; color: var(--text); padding: 7px; background: #15181f; border: 1px solid #444c59; border-radius: 5px;
 }
 .alternative-actions { display: flex; flex-wrap: wrap; gap: 10px }
 #alternative-status { color: var(--mint) }
@@ -433,7 +432,7 @@ body.expanded .sound { margin-left: auto }
 @media (max-width: 720px) {
   #alternatives span { display: none }
   #alternatives { flex-shrink: 0 }
-  #passage-range input { width: 6em }
+  #passage-range select { width: 6em }
 }
 
 /* Score view */
@@ -466,6 +465,7 @@ body.expanded .sound { margin-left: auto }
 #feasible.bad { color: var(--bad) }
 #comfort { color: var(--text) }
 #sheet-hint { margin-left: auto }
+#sheet-hint:empty, #best-score:empty { display: none }
 #paper { color-scheme: light; overflow: auto; background: #faf8f2; color: #171d25; min-height: 158px; max-height: calc(clamp(223px, 37vh, 375px) + var(--pedal-height, 0px)); padding: 0 12px; scrollbar-color: #aab0af transparent; scrollbar-width: thin }
 #paper:has(#pedal-staff:not([hidden])) { --pedal-height: 29px; scroll-padding-bottom: var(--pedal-height) }
 #page { position: relative; margin: auto }
@@ -512,6 +512,10 @@ body.expanded .sound { margin-left: auto }
   #loop { width: 20px; margin-left: 0 }
 }
 
+@media (max-width: 460px) {
+  #speed svg { display: none }
+  #seek-time { width: 5em }
+}
 @media (max-width: 419px) { #loop { display: none } }
 
 #annotations button.failed { background: #ffcece; color: #962435; border: 1px solid #ac3445 }
@@ -532,6 +536,65 @@ body.expanded .sound { margin-left: auto }
 #pedal-dialog { width: min(840px, 94vw) }
 #pedal-dialog td { font-variant-numeric: tabular-nums }
 #pedal-total { font-size: 13px; font-weight: 580 }
-#pedal-report, #sheet-pedal { color: var(--mint); font-size: inherit; font-weight: 580 }
-#pedal-report.warn, #sheet-pedal.warn, #pedal-dialog .warn { color: var(--orange) }
-#pedal-report:hover, #sheet-pedal:hover { text-decoration: underline }
+#pedal-report { color: var(--mint); font-size: inherit; font-weight: 580 }
+#pedal-report.warn, #pedal-dialog .warn { color: var(--orange) }
+#pedal-report:hover { text-decoration: underline }
+
+/* Full score navigator. Only the current page is engraved. */
+#export-menu { left: auto; right: 0; min-width: min(295px, 94vw) }
+#export-scope { max-width: 275px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#export-book { border-top: 1px solid var(--line); color: var(--mint) }
+#cancel-solve { margin-left:auto; color:var(--mint); padding: 5px 8px }
+.browsing #stage, .browsing #dock, .browsing footer { display: none }
+.browsing:not(.expanded) { min-height: 500px }
+#score-browser { display:flex; flex:1; flex-direction:column; min-height:0; margin:0 var(--inset); outline:none }
+.browse-top, .browse-nav, .browse-actions, #score-browser label, .bar-jump { display:flex; align-items:center; gap:10px }
+.browse-top { padding:18px 0 15px }
+.browse-top h2 { font-size:19px; margin:0 0 2px; letter-spacing:-.4px }
+#piece-details, #browse-tip, #range-info { font-size:12px; color:var(--sub); font-variant-numeric:tabular-nums }
+.browse-nav, .browse-actions { background:#191c22; padding:10px 16px; border:1px solid var(--line); font-size:12px; color:var(--sub); flex-wrap:wrap }
+.browse-nav { margin-top:14px; border-radius:12px 12px 0 0 }
+.browse-actions { padding:14px 18px; border-radius:0 0 12px 12px; margin-bottom:18px; gap:16px }
+#page-label { min-width:103px; text-align:center; font-variant-numeric:tabular-nums; color:var(--text); font-weight:580 }
+#score-browser select, .bar-jump select { font:inherit; color:var(--text); padding:5px 7px; background:#282d37; border:1px solid #444d5c; border-radius:6px; min-width:57px; max-width:100px }
+#score-browser label, .bar-jump { gap:7px; white-space:nowrap }
+.bar-jump { color:var(--sub); font-size:12px }
+#bar-strip { position:relative; height:38px; display:flex; gap:1px; align-items:end; cursor:crosshair; touch-action:none; background:#181b21; border-radius:5px; overflow:hidden; flex-shrink:0 }
+#bar-strip span { background:#495363; flex:1; pointer-events:none; min-width:0 }
+#bar-strip span.done { background:#4d9e93 }
+#bar-strip::after { content:''; pointer-events:none; position:absolute; inset:0 calc(100% - var(--last)) 0 var(--first); min-width:3px; border:1.5px solid #b7a4ff; background:#a486ff5c; border-radius:3px }
+#score-scroll { flex:1; min-height:120px; background:#faf8f2; color:#161d26; overflow:auto; padding:20px; color-scheme:light; scrollbar-color:#aab0af transparent; scrollbar-width:thin }
+#score-page { position:relative; max-width:1510px; margin:auto; min-width:480px; user-select:none }
+#score-page > div { pointer-events:none }
+#score-page [data-bar] { position:absolute; color:#59616e; align-items:start; justify-content:start; font-size:11px; font-weight:650; padding:0 5px; border-radius:4px; background:transparent; touch-action:pan-x pan-y }
+#score-page [data-bar]::before { content:attr(data-label); position:absolute; top:-7px; left:3px; border-radius:4px; background:#faf8f2; padding:0 3px; font-size:10px }
+#score-page [data-bar][aria-pressed=true]::before { color:white; background:#6042b3 }
+#score-page [data-bar]:hover { background:#6b51bd12; color:#5338a6 }
+#score-page [data-bar][aria-pressed=true] { color:#5131b4; background:#8054ff20; box-shadow:inset 0 0 0 1.5px #8e71de }
+#score-browser button:disabled { cursor:default }
+@media(min-width:1181px) and (max-width:1450px){
+  .sheet-tools { gap:7px; padding-inline:10px }
+  .sheet-tools .button { padding-inline:8px }
+}
+@media(max-width:950px){
+  #browse-tip { display:none }
+  #export .lucide-chevron-down { display:none }
+  #score-browser {margin:0 10px}
+  .browse-actions, .browse-nav {gap:8px; padding:8px 10px}
+  .browse-actions {margin-bottom:10px}
+  .browse-top {padding:10px 0; flex-wrap:wrap; gap:6px}
+  #score-browser .button {height:33px; padding:0 10px; font-size:12px}
+  #score-scroll {padding:16px 5px}
+  #bar-strip {height:26px}
+}
+@media(max-width:600px){
+  .browse-top h2 {font-size:15px}
+  #piece-details, #range-info {font-size:11px}
+  .browse-nav {gap:4px; margin-top:8px}
+  .browse-nav .space, .browse-actions .space {display:none}
+  .browse-actions, .browse-nav {justify-content:center}
+  #page-label {min-width:80px}
+  .browse-nav label, .browse-actions label {font-size:11px}
+  #score-browser select {min-width:45px;padding:4px}
+  #range-info {min-width:100%;text-align:center}
+}

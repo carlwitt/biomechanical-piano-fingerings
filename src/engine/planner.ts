@@ -127,7 +127,14 @@ function combinations(slots: number[], count: number) {
 }
 
 type Review = (proposal: Plan, reference: Plan, first: number, last: number) => boolean
-class NoPath extends Error {}
+export class FingeringError extends Error {
+  time: number
+  constructor(message: string, time: number) {
+    super(message)
+    this.time = time
+  }
+}
+class NoPath extends FingeringError {}
 
 // A key that releases at an onset still occupies space during the next
 // downstroke. Price the time the hand would have to release it early.
@@ -214,8 +221,8 @@ function validatePins(notes: Source[], settings: Settings, pins: PinMap) {
       throw Error('This fingering uses a hand excluded by Model settings.')
     const side = requiredHand(n, settings)
     if (side && side !== f.side)
-      throw Error(pitchName(n.pitch) + ' at ' + n.start.toFixed(3) + ' s requires the ' + side +
-        ' hand. Unpin the note or turn off the staff lock.')
+      throw new FingeringError(pitchName(n.pitch) + ' requires the ' + side +
+        ' hand. Unpin the note or turn off the staff lock.', n.start)
     if (!keyFor(n.pitch)) throw Error('A pinned note falls outside the 88 keys.')
   }
 }
@@ -260,7 +267,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
     if (pins) {
       const voices = group.flatMap(n => pins[n.id]?.finger ? [slotFor(pins[n.id] as Choice)] : [])
       if (new Set(voices).size !== voices.length)
-        throw Error('Two notes need the same finger at ' + time.toFixed(3) + ' s.')
+        throw new FingeringError('Two notes need the same finger.', time)
     }
     const incoming = [...new Map(group.map(n => [n.pitch, n])).values()]
       .sort((a, b) => b.velocity - a.velocity)
@@ -406,7 +413,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
         }
       }
     }
-    if (!next.length) throw new NoPath('No compatible finger order or release at ' + time.toFixed(3) + ' s.')
+    if (!next.length) throw new NoPath('No compatible finger order or release.', time)
     next.sort((a, b) => a.cost - b.cost)
     beam = []
     const seen = new Set<string>()

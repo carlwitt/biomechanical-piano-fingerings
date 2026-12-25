@@ -9,7 +9,10 @@ import { Player } from './audio.ts'
 import { examples as builtInExamples } from './engine/examples.ts'
 import { readMidi, writeMidi } from './engine/midi.ts'
 import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
+import { musicalClock } from './engine/grid.ts'
 import { choicesOf } from './engine/assessment.ts'
+import { scoreBook, type Book, type Range } from './engine/book.ts'
+import { passages } from './view/passages.ts'
 import { sheetMusic } from './view/sheet.ts'
 import { digit, rows, asCsv, peakTransfer, pedalCsv } from './engine/report.ts'
 import { pedalAt } from './engine/pedal.ts'
@@ -56,6 +59,9 @@ const player = new Player()
 let resume = false, loop = false, animation = 0
 let result: Result | undefined, worker: Worker | undefined
 let example = 0
+let book: Book | undefined, activeRange: Range | undefined, cancelSolve: (() => void) | undefined
+let bookIndex = -1
+const browser = passages(solveSelection, returnToReplay)
 let settings: Settings = { ...defaults }
 const explorer = alternatives((data, index, pins) => { stop(); load(data, index, false, pins) }, message)
 $('alternatives').onclick = () => {
@@ -64,6 +70,7 @@ $('alternatives').onclick = () => {
   explorer.open(result, example, player.time, sheet.pins())
 }
 let onsets: number[] = []
+let clock: ReturnType<typeof musicalClock>
 const roll = timeline($('roll'), seek, start => {
   if (start) { resume = player.active; stop() }
   else if (resume) play()
@@ -77,7 +84,14 @@ const sheet = sheetMusic(t => {stop();seek(t)}, data => {
 }, xml => save(xml, 'application/vnd.recordare.musicxml+xml', ' - fingering.musicxml'), message, () => measures.show(false))
 const position = $<HTMLInputElement>('position')
 position.oninput = () => seek(position.valueAsNumber)
+function updateClock(t: number) {
+  const { bar, count } = clock.at(t)
+  $('now').textContent = 'Bar ' + bar + ' · ' + count
+  $('now').title = 'Go to bar and count (e.g. 15 3) or time (' + formatTime(t, 3) + ')'
+  position.setAttribute('aria-valuetext', 'Bar ' + bar + ', count ' + count)
+}
 function update(t: number) {
+  updateClock(t)
   position.valueAsNumber = t
   fill(position)
   if (result?.score.pedal?.length)
@@ -97,7 +111,8 @@ const seekTime = $<HTMLInputElement>('seek-time')
 $('now').onclick = () => {
   if (!result) return
   stop()
-  seekTime.value = formatTime(player.time, 3)
+  const { bar, count } = clock.at(player.time)
+  seekTime.value = bar + ' ' + count
   $('now').hidden = true
   seekTime.hidden = false
   seekTime.select()
@@ -110,14 +125,18 @@ seekTime.onkeydown = e => {
   e.stopPropagation()
   if (e.key === 'Escape') seekTime.blur()
   if (e.key !== 'Enter' || !result) return
-  const parsed = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(seekTime.value.trim().replace(',', '.'))
-  const seconds = parsed ? 60 * Number(parsed[1] || 0) + Number(parsed[2]) : NaN
-  if (!(seconds >= 0 && seconds <= result.duration) || (parsed?.[1] && Number(parsed[2]) >= 60)) {
-    message('Enter a time from 0:00 to ' + formatTime(result.duration))
+  const value = seekTime.value.trim().replace(',', '.')
+  const precise = /^(\d+):(\d+(?:\.\d+)?)$/.exec(value)
+  const [bar, count, extra] = value.split(/\s+/)
+  const seconds = precise && Number(precise[2]) < 60
+    ? 60 * Number(precise[1]) + Number(precise[2])
+    : extra === undefined ? clock.seek(bar, count === 'end' ? count : Number(count ?? 1)) : undefined
+  if (seconds === undefined || seconds > result.duration) {
+    message('Enter a bar and optional count in this replay, or a time such as 0:16.55.')
     return
   }
   seekTime.blur()
-  seek(Math.round(seconds * HZ) / HZ)
+  seek(precise ? Math.round(seconds * HZ) / HZ : seconds)
 }
 function step(dir: number) {
   const t = player.time
@@ -217,7 +236,7 @@ function menuOptions<T>(id: string, values: T[], selected: T, label: (value: T) 
 }
 function cameraMenu(view: CameraView) {
   $('view').textContent = view
-  menuOptions<CameraView>('camera-menu', ['Perspective', 'Overhead', 'Side', 'Keyboard'], view, v => v, v => {
+  menuOptions<CameraView>('camera-menu', ['Perspective', 'Overhead', 'Side', 'Keyboard', 'Pianist'], view, v => v, v => {
     scene?.fit(v)
     cameraMenu(v)
   })
@@ -260,9 +279,13 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   $('piece-name').textContent = score.name
   $('pieces').title = score.name + ' · ' + score.bpm + ' BPM · ' + score.notes.length + ' notes'
   $('demo').hidden = index < 0
-  $('duration').textContent = formatTime(duration)
+  clock = musicalClock(score)
+  updateClock(0)
   $<HTMLButtonElement>('export').disabled = false
   $<HTMLButtonElement>('export-hands-xml').disabled = false
+  $('pedal-csv').hidden = !score.pedal?.length
+  $('export-scope').textContent = 'Replay · ' + score.name
+  $('export-book').hidden = !book || !activeRange
   $<HTMLButtonElement>('alternatives').disabled = false
   const bad = !data.viability.passed
   $('motion-status').textContent = data.viability.motionPassed ? 'Motion checks passed' : 'Motion checks failed'
@@ -270,15 +293,13 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   $('quality').classList.toggle('bad', bad)
   $('quality').firstElementChild!.replaceWith(icon(bad ? 'CircleAlert' : 'CircleCheck'))
   $('matches').textContent = quality.matched + ' / ' + score.notes.length + ' notes matched' + (quality.extra.length ? ' · ' + quality.extra.length + ' extra' : '')
-  $('timing').innerHTML = 'Mean onset error <strong>' + (quality.timing == null ? '—' : metric(quality.timing)) + '</strong>'
-  $('travel').innerHTML = 'Wrist travel <strong>' + (data.measures.travel / 1000).toFixed(2) + ' m</strong>'
   for (const side of sides) {
     document.querySelector('.legend .' + side)!.classList.toggle('unused', !data.motions.some(m => m.side === side))
   }
   document.title = score.name + ' · Keyform'
   pieceMenu()
   measures.load(data)
-  roll.load(data)
+  roll.load(data, clock)
   scene?.load(data)
   if (!edited) sheet.load(data, keep, focus)
   if (inspectNote != null) {
@@ -294,7 +315,55 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
 function metric(value: number) {
   return value < .1 ? '&lt;0.1 ms' : value.toFixed(1) + ' ms'
 }
-function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
+function remember() {
+  if (book && result) book.remember(result.score, sheet.draft(), sheet.pins(), choicesOf(result))
+}
+function showBook() {
+  if (!result || worker) return
+  if (sheet.busy()) {
+    message('Finish or cancel the current fingering search first.')
+    return
+  }
+  try {
+    stop()
+    if (!book) {
+      book = scoreBook(result.score)
+      bookIndex = example
+    }
+    remember()
+    const focus = result.score.notes[sheet.selection()]
+    const start = book.times[activeRange?.first ?? 0] + focus.start
+    const i = clamp(
+      book.times.findLastIndex((s) => s <= start + 1e-6),
+      0,
+      book.labels.length - 1,
+    )
+    browser.show(book, true, activeRange ?? { first: i, last: i })
+    $('piece-name').textContent = book.score.name
+    $('export-book').hidden = !activeRange
+  } catch (e) {
+    message((e as Error).message)
+  }
+}
+function returnToReplay() {
+  if (!result) return
+  browser.close()
+  $('piece-name').textContent = result.score.name
+}
+function solveSelection(range?: Range) {
+  if (!book || worker) return
+  try {
+    const whole = !range || (range.first === 0 && range.last === book.labels.length - 1)
+    const part = whole ? book.score : book.excerpt(range!)
+    const keep = book.completed.size ? book.constraints(part) : undefined
+    compute(part, bookIndex, settings, keep, { range: whole ? undefined : range })
+  } catch (e) {
+    message((e as Error).message)
+  }
+}
+$('browse-score').onclick = showBook
+$('cancel-solve').onclick = () => cancelSolve?.()
+function compute(score: Score, index: number, opts: Settings, keep?: PinMap, selection?:{range?:Range}) {
   stop()
   const resume = keep && result?.score === score ? { time: player.time, focus: sheet.selection() } : undefined
   explorer.reset()
@@ -302,6 +371,7 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
   sheetLock.checked = opts.lockStaffHands !== false
   sheetLock.disabled = true
   worker?.terminate()
+  $('score-browser').inert = $('dock').inert = $('stage').inert = $('footer-controls').inert = true
   const log = $('solve-log')
   log.replaceChildren()
   function appendStep(text: string) {
@@ -321,6 +391,8 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
   const finish = () => {
     job.terminate()
     worker = undefined
+    cancelSolve = undefined
+    $('score-browser').inert = $('dock').inert = $('stage').inert = $('footer-controls').inert = false
     $('loading').setAttribute('aria-busy', 'false')
     $('loading').hidden = true
     sheetLock.checked = settings.lockStaffHands !== false
@@ -328,6 +400,11 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
     $<HTMLButtonElement>('export').disabled = !result
     $<HTMLButtonElement>('export-hands-xml').disabled = !result
     $<HTMLButtonElement>('alternatives').disabled = !result
+  }
+  cancelSolve = () => {
+    finish()
+    if (browser.visible()) $('score-browser').focus()
+    else message('Solve cancelled.')
   }
   job.onmessage = ({ data }: MessageEvent<SimulationReply>) => {
     if (worker !== job) return
@@ -338,7 +415,11 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
     finish()
     if ('error' in data) message(data.error)
     else if ('result' in data) {
+      if(selection) activeRange=selection.range
+      else if(!keep){book=undefined;activeRange=undefined}
+      browser.close()
       load(data.result, index, false, keep, resume?.focus)
+      if(selection && $('sheet').hidden)sheet.show()
       if (resume) seek(resume.time)
     }
   }
@@ -353,7 +434,24 @@ async function openFile(file: File) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer())
     const read = /\.(musicxml|mxl|xml)$/i.test(file.name) ? readMusicXML : readMidi
-    compute(read(bytes, file.name), -1, settings)
+    const next = scoreBook(read(bytes, file.name))
+    stop()
+    cancelSolve?.()
+    explorer.reset()
+    sheet.cancel()
+    result = undefined
+    book = next
+    bookIndex = example = -1
+    pieceMenu()
+    activeRange = undefined
+    if (document.body.classList.contains('expanded')) $('expand').click()
+    $('message').hidden = true
+    $('piece-name').textContent = file.name
+    $('pieces').title = file.name
+    $('demo').hidden = true
+    document.title = file.name + ' · Keyform'
+    $<HTMLButtonElement>('export').disabled = true
+    browser.show(book, false)
   } catch (e) { message(e instanceof Error ? e.message : 'Invalid MIDI file.') }
 }
 const upload = $<HTMLInputElement>('upload')
@@ -372,14 +470,21 @@ window.ondrop = e => {
   if (file) void openFile(file)
 }
 
-function save(content: BlobPart, type: string, suffix: string) {
+function save(content: BlobPart, type: string, suffix: string, name=result?.score.name) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([content], { type }))
-  a.download = (result?.score.name ?? 'Keyform').replace(/\.(midi?|musicxml|xml|mxl)$/i, '') + suffix
+  a.download = (name ?? 'Keyform').replace(/\.(midi?|musicxml|xml|mxl)$/i, '') + suffix
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
-$('export').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
+$('export-book').onclick = () => {
+  if(!book)return
+  try{
+    remember()
+    save(book.exportXML(),'application/vnd.recordare.musicxml+xml',' - full fingering.musicxml',book.score.name)
+  }catch(e){message((e as Error).message)}
+}
+$('export-midi').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
 $('export-hands-xml').onclick = () => {
   if (!result) return
   try {
@@ -390,7 +495,7 @@ $('export-hands-xml').onclick = () => {
 }
 $('csv').onclick = () => { if (result) save(asCsv(result), 'text/csv', ' - fingering.csv') }
 $('pedal-csv').onclick = () => { if (result) save(pedalCsv(result), 'text/csv', ' - pedal.csv') }
-$('pedal-report').onclick = $('sheet-pedal').onclick = () => {
+$('pedal-report').onclick = () => {
   if (!result) return
   stop()
   $<HTMLDialogElement>('report-dialog').close()
@@ -404,6 +509,7 @@ document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
 })
 $('help').onclick = () => $<HTMLDialogElement>('help-dialog').showModal()
 const scale = $<HTMLInputElement>('scale')
+const inertia = $<HTMLInputElement>('arm-inertia')
 const staffLock = $<HTMLInputElement>('staff-lock')
 const sheetLock = $<HTMLInputElement>('sheet-staff-lock')
 sheetLock.onchange = () => {
@@ -417,13 +523,15 @@ function updateSettings() {
 }
 function setForm(opts: Settings) {
   scale.valueAsNumber = Math.round(opts.scale * 100)
+  inertia.checked = opts.armInertia !== false
   staffLock.checked = opts.lockStaffHands !== false
   document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
   updateSettings()
 }
-$('settings').onclick = () => {
+$('browse-settings').onclick = $('settings').onclick = () => {
   stop()
   setForm(settings)
+  $('settings-apply').textContent=browser.visible()?'Apply':'Recompute'
   $<HTMLDialogElement>('settings-dialog').showModal()
 }
 scale.oninput = updateSettings
@@ -433,8 +541,9 @@ $('model').onsubmit = e => {
   e.preventDefault()
   const mode = new FormData($<HTMLFormElement>('model')).get('mode') as Mode
   $<HTMLDialogElement>('settings-dialog').close()
-  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100,
-    lockStaffHands: staffLock.checked }, sheet.pins())
+  const next={mode,scale:scale.valueAsNumber/100,lockStaffHands:staffLock.checked,armInertia:inertia.checked}
+  if(browser.visible())settings=next
+  else if(result)compute(result.score,example,next,sheet.pins())
 }
 
 function delta(value: number | null) {
@@ -457,6 +566,13 @@ function showReport() {
   const { motionPassed, peaks, bounds, angular, angularViolations, invalidCoordinates, collisionFrames, accelerationFrames } = result.viability
   $('angular').textContent = 'Peak angular acceleration · Fingers ' + angular.finger.toFixed(0) + ' / ' + angular.fingerLimit +
     ' · Wrist and forearm ' + angular.wrist.toFixed(0) + ' / ' + angular.wristLimit + ' rad/s²'
+  const arm = result.body.summary
+  $('arm-summary').textContent = 'MyoArm + MyoTorso · ' +
+    (result.search.smoothed ? 'Smoother path selected' : 'Original path retained') +
+    ' · Wrist travel ' + arm.travelMm.toFixed(0) + ' mm · Reversal travel ' + arm.reversalMm.toFixed(0) +
+    ' mm · Wrist RMS ' + arm.rmsWrist.toFixed(2) + ' m/s² · Peak wrist gap ' + arm.maxResidualMm.toFixed(2) +
+    ' mm at ' + clock.label(arm.peakTime) + ' · Arm deduction ' + arm.penalty.toFixed(2) + ' pts'
+  $('arm-summary').classList.toggle('bad', !arm.reachable)
   const contact = result.contacts.summary
   $('contact-summary').textContent = result.search.fingerings + ' distinct fingering' +
     (result.search.fingerings === 1 ? '' : 's') + ' tested · Estimated peak force ' +
@@ -467,7 +583,7 @@ function showReport() {
   $('check-status').classList.toggle('bad', !motionPassed)
   $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
     invalidCoordinates + ' invalid coordinates · ' + collisionFrames + ' collision frames · ' +
-      accelerationFrames + ' over limit · ' + angularViolations + ' angular violations'
+      accelerationFrames + ' over limit · ' + angularViolations + ' angular violations' + (arm.reachable ? '' : ' · Arm reach exceeded')
   const cards = $('peaks')
   cards.replaceChildren()
   function card(label: string, value: string, hint: string, bad: boolean, action?: () => void) {
@@ -484,16 +600,16 @@ function showReport() {
   }
   for (const key of ['digit','palm','wrist'] as const) {
     const { frame, value, part } = peaks[key]
-    card(partName(part), value.toFixed(1) + ' / ' + bounds[key], formatTime(frame / HZ, 3) + ' ↗',
+    card(partName(part), value.toFixed(1) + ' / ' + bounds[key], clock.label(frame / HZ) + ' ↗',
       value > bounds[key], () => measures.inspect(part, frame))
   }
   const peak = peakTransfer(result)
-  card('Transfer', peak.value + ' / 100', formatTime(peak.frame / HZ, 3) + ' ↗',
+  card('Transfer', peak.value + ' / 100', clock.label(peak.frame / HZ) + ' ↗',
     false, peak.value ? () => measures.inspect(peak.part, peak.frame) : undefined)
   const worst = result.measures.overlaps.reduce<typeof result.measures.overlaps[number] | undefined>(
     (p, o) => !p || o.mm > p.mm ? o : p, undefined)
   card('Collision', result.viability.maxCollision.toFixed(2) + ' mm',
-    worst ? formatTime(worst.peak / HZ, 3) + ' ↗' : '0 frames', !!collisionFrames,
+    worst ? clock.label(worst.peak / HZ) + ' ↗' : '0 frames', !!collisionFrames,
     worst ? () => measures.inspect(worst.a, worst.peak) : undefined)
   $('duplicates').textContent = result.score.duplicates ?
     'Ignored ' + result.score.duplicates + ' duplicate zero-length notes. ' : ''
@@ -509,7 +625,7 @@ function showReport() {
       const tr = document.createElement('tr')
       tr.tabIndex = 0
       const c = r.contact
-      const values = [formatTime(r.time), r.name + (r.voices > 1 ? ' ×' + r.voices : ''), digit(r.assignment) || (r.input ? '—' : 'Extra'),
+      const values = [clock.label(r.time), r.name + (r.voices > 1 ? ' ×' + r.voices : ''), digit(r.assignment) || (r.input ? '—' : 'Extra'),
         digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—'),
         c ? c.forceN.toFixed(2) + ' / ' + c.momentNm.toFixed(3) : '—',
         c ? c.marginMm.toFixed(1) + ' mm / ' + Math.round(c.lostFraction * 100) + '%' : '—',
@@ -547,6 +663,12 @@ function showReport() {
 $('results').onclick = $('quality').onclick = showReport
 window.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || e.altKey || e.ctrlKey || e.metaKey) return
+  if(worker){if(e.key==='Escape')cancelSolve?.();return}
+  if(browser.visible()){
+    if(e.key==='Escape'&&document.querySelector('.menu:not([hidden])'))closeMenus()
+    else browser.keydown(e)
+    return
+  }
   if ($('loading').hidden && sheet.keydown(e)) { e.preventDefault(); return }
   if (e.key.toLowerCase() === 'n') { e.preventDefault(); sheet.show(); return }
   if (e.key.toLowerCase() === 's') { e.preventDefault(); measures.toggle(); return }

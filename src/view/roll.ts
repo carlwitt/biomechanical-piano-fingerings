@@ -1,4 +1,4 @@
-import { musicalGrid, type Tick } from '../engine/grid.ts'
+import type { musicalClock } from '../engine/grid.ts'
 import { colors } from './models.ts'
 import { clamp, pitchName } from '../engine/types.ts'
 import type { Note, Strike } from '../engine/types.ts'
@@ -18,7 +18,7 @@ export type Painter = (plot: Plot) => void
 export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (start: boolean) => void) {
   let paint: Painter | undefined
   let detail = false
-  let ticks: Tick[] = []
+  let clock: ReturnType<typeof musicalClock>
   const canvas = el.querySelector('canvas')!
   const cursor = el.querySelector<HTMLElement>('#cursor')!
   const c = canvas.getContext('2d')!
@@ -70,8 +70,8 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
         c.fillText(pitchName(p), left / 2, y(p))
       }
     }
-    if (paint) {
-      const visible = ticks.filter(k => k.time >= start-1e-6 && k.time <= start+span+1e-6)
+    {
+      const visible = clock.ticks.filter(k => k.time >= start-1e-6 && k.time <= start+span+1e-6)
       const labels: number[] = []
       for (const k of visible) {
         const x = px(k.time)
@@ -91,20 +91,6 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
         c.font = k.count===1 ? 'bold 11px Inter, sans-serif' : '10px Inter, sans-serif'
         c.fillText(label,x,ruler/2)
         labels.push(x)
-      }
-    } else {
-      const step = [0.1, .2, .5, 1, 2, 5, 10, 15, 30].find(s => length * s / span >= 58) ?? 60
-      const first = Math.ceil(start * 4 / step)
-      for (let i = first; i * step / 4 <= start + span + 1e-6; i++) {
-        const time = i * step / 4, x = px(time)
-        const major = i % 4 === 0
-        line(x, ruler - (major ? 5 : 3), x, height, major ? '#353b45' : '#22262e')
-        if (major && x < width - 14 && time > 0) {
-          c.fillStyle = '#969dab'
-          const label = time < 60 ? Number(time.toFixed(2)) + 's'
-            : step < 1 ? formatTime(time, 1) : formatTime(time).slice(0, -3)
-          c.fillText(label, x, ruler / 2)
-        }
       }
     }
     line(0, ruler, width, ruler, '#30343e')
@@ -179,8 +165,8 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
     }
     cursor.style.transform = 'translateX(' + px(t) + 'px)'
     el.setAttribute('aria-valuenow', t.toFixed(paint ? 3 : 2))
-    const beat = paint && ticks.findLast(k => k.time <= t+1e-6)
-    el.setAttribute('aria-valuetext', beat && beat.bar ? 'Bar ' + beat.bar + ', count ' + beat.count : formatTime(t))
+    const { bar, count } = clock.at(t)
+    el.setAttribute('aria-valuetext', 'Bar ' + bar + ', count ' + count)
   }
   let dragging = false
   function scrub(e: PointerEvent) {
@@ -200,7 +186,13 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
   new ResizeObserver(redraw).observe(canvas)
   void document.fonts.ready.then(redraw)
   return {
-    load(data: Result) { result = data; ticks = musicalGrid(data.score, data.duration); t = 0; el.setAttribute('aria-valuemax', String(data.duration)); redraw() },
+    load(data: Result, timing: ReturnType<typeof musicalClock>) {
+      result = data
+      clock = timing
+      t = 0
+      el.setAttribute('aria-valuemax', String(data.duration))
+      redraw()
+    },
     time: move,
     painter(next?: Painter, zoom = false) {
       paint = next

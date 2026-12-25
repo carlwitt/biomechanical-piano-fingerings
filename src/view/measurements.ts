@@ -218,7 +218,7 @@ export function measurements(roll: ReturnType<typeof timeline>, seek: (time: num
   }
   function time(time: number) {
     t = time
-    $('now').textContent = visible ? formatTime(Math.round(time * HZ) / HZ, 3) : formatTime(time)
+    if (visible) $('sample-time').textContent = formatTime(Math.round(time * HZ) / HZ, 3)
     refresh()
   }
   function updateWindow() {

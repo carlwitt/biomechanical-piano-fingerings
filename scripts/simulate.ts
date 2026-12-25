@@ -51,7 +51,7 @@ async function run() {
     transfer: { windowSeconds: TRANSFER_WINDOW, referenceMps2: TRANSFER_REFERENCE,
       peak: { ...transfer, seconds: transfer.frame / HZ } },
     handModel: 'MyoSim 0.2.5 / MyoHand (kinematics)',
-    motion: { ...viability, peaks, overlaps: measures.overlaps },
+    motion: { ...viability, upperBody: result.body.summary, peaks, overlaps: measures.overlaps },
     midi: { ...errors, inputs: score.notes.length, extra, missed: score.notes.filter((_,i)=>!pairs[i]) },
   }, null, 2) + '\n')
   await writeFile(dest, writeMidi(result.strikes, score.pedal))
@@ -76,7 +76,7 @@ async function run() {
     quality.timing!.toFixed(3) + ', duration ' + quality.duration!.toFixed(3) + ', velocity ' + quality.velocity!.toFixed(3) + ' MIDI units')
   console.log(result.search.fingerings + ' distinct fingerings · MIDI error ' + quality.fidelityError.toFixed(4) +
     ' · contact deduction ' + evaluation.contactPenalty.toFixed(2) + ' pts')
-  console.log('Wrist travel ' + (measures.travel / 1000).toFixed(3) + ' m')
+  console.log('Wrist travel at ' + HZ + ' Hz · ' + (measures.travel / 1000).toFixed(3) + ' m')
   const peak = measures.overlaps.reduce((max, o) => Math.max(max, o.mm), 0)
   console.log(measures.overlaps.length + ' overlap intervals, maximum penetration ' + peak.toFixed(2) + ' mm')
   if (quality.sounding != null) console.log('Mean sounding length error with pedal ' + quality.sounding.toFixed(3) + ' ms')
@@ -88,6 +88,10 @@ async function run() {
     await writeFile(html, template.replace('</head>', tag + '</head>'))
     console.log(html)
   }
+  const arm = result.body.summary
+  console.log('Arm model at 60 Hz · wrist travel ' + arm.travelMm.toFixed(1) + ' mm, reversal travel ' +
+    arm.reversalMm.toFixed(1) + ' mm, RMS ' + arm.rmsWrist.toFixed(2) + ' m/s², peak reach error ' +
+    arm.maxResidualMm.toFixed(2) + ' mm, arm deduction ' + arm.penalty.toFixed(2))
   console.log('Motion checks ' + (viability.motionPassed ? 'passed' : 'failed') +
     ', ' + viability.accelerationFrames + ' frames over linear limits, ' +
     viability.angularViolations + ' angular violations')

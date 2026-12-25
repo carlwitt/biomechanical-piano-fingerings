@@ -1,9 +1,9 @@
 import { assess } from '../engine/assessment.ts'
-import { quarterAt } from '../engine/musicxml.ts'
+import { musicalClock, quarterAt } from '../engine/grid.ts'
 import { pedalAt, pedalFlags, pedalReference } from '../engine/pedal.ts'
 import type { Result } from '../engine/simulate.ts'
 import { clamp, type Notation } from '../engine/types.ts'
-import { formatTime } from './roll.ts'
+import { percent } from './score.ts'
 
 const $ = (id: string) => document.getElementById(id)!
 const ms = (s: number | null) => (s == null ? '—' : (1000 * s).toFixed(1))
@@ -16,19 +16,18 @@ export function pedalSummary(result: Result) {
     (events.length === 1 ? ' press' : ' presses') +
     (penalty ? ' · −' + penalty.toFixed(1) + ' pts' : '') +
     ' ↗'
-  for (const id of ['sheet-pedal', 'pedal-report']) {
-    const button = $(id)
-    button.hidden = !events.length
-    button.textContent = label
-    button.title = 'Inspect pedal timing · ' + flagged + ' flagged'
-    button.classList.toggle('warn', !!flagged)
-  }
+  const button = $('pedal-report')
+  button.hidden = !events.length
+  button.textContent = label
+  button.title = 'Inspect pedal timing · ' + flagged + ' flagged'
+  button.classList.toggle('warn', !!flagged)
 }
 
 export function showPedals(result: Result, seek: (time: number) => void) {
   const dialog = $('pedal-dialog') as HTMLDialogElement
   const { events, flagged, penalty } = result.pedaling
   const grade = assess(result)
+  const clock = musicalClock(result.score)
   $('pedal-total').textContent =
     flagged +
     ' of ' +
@@ -40,8 +39,7 @@ export function showPedals(result: Result, seek: (time: number) => void) {
         ' − ' +
         penalty.toFixed(1) +
         ' pedal points = ' +
-        grade.comfort.toFixed(1) +
-        ' / 100'
+        percent(grade.comfort)
       : 'Pedal deduction ' + penalty.toFixed(1) + ' pts · Replay failed checks')
   $('pedal-rows').replaceChildren(
     ...events.map((p, i) => {
@@ -49,8 +47,8 @@ export function showPedals(result: Result, seek: (time: number) => void) {
       const flags = pedalFlags(p)
       const values = [
         i + 1,
-        formatTime(p.start, 3),
-        formatTime(p.end, 3),
+        clock.label(p.start),
+        clock.label(p.end),
         ms(p.hold),
         p.gap === 0 ? 'Change' : ms(p.gap),
         ms(p.cycle),
@@ -95,6 +93,7 @@ export function pedalStaff(
   staff.replaceChildren()
   if (!events.length) return
   const score = result.score
+  const clock = musicalClock(score)
   const rect = svg.getBoundingClientRect()
   const firstStaff = svg.querySelector('.osmd-staffline')
   const bars = firstStaff?.querySelectorAll('.vf-stave')
@@ -130,12 +129,9 @@ export function pedalStaff(
       'Pedal ' +
       (i + 1) +
       ' · ' +
-      formatTime(p.start, 3) +
+      clock.label(p.start) +
       ' – ' +
-      formatTime(p.end, 3) +
-      ' · ' +
-      ms(p.hold) +
-      ' ms' +
+      clock.label(p.end) +
       (p.severity ? ' · ' + pedalFlags(p) : '')
     el.setAttribute('aria-label', el.title)
     el.classList.toggle('retake', retake(i))

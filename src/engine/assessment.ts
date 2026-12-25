@@ -1,3 +1,4 @@
+import { musicalClock } from './grid.ts'
 import { PARTS } from './collisions.ts'
 import { accelerationLimit } from './refine.ts'
 import { STRIDE } from './stress.ts'
@@ -34,14 +35,15 @@ export function assess(r: Result) {
   if (r.quality.extra.length) errors.push(r.quality.extra.length + ' extra')
   if (wrong) errors.push(wrong + ' wrong finger')
   if (wrongHand) errors.push(wrongHand + ' wrong hand')
+  if (!r.body.summary.reachable) errors.push('arm reach exceeded')
   if (!r.viability.collisionFree) errors.push('collision')
   if (!r.viability.accelerationBounded) errors.push('acceleration over limit')
   if (r.viability.invalidCoordinates) errors.push('joint outside range')
   const first = r.score.notes.find((n) => n.id === failed[0]) ?? r.quality.extra[0]
-  if (first) errors.push(pitchName(first.pitch) + ' at ' + first.start.toFixed(3) + ' s')
+  if (first) errors.push(pitchName(first.pitch) + ' · ' + musicalClock(r.score).label(first.start))
   const load = motionLoad(r)
   const contactPenalty = r.contacts.summary.penalty
-  const handComfort = Math.max(0, Math.round(10 * (100 * (1 - load) - contactPenalty)) / 10)
+  const handComfort = Math.max(0, Math.round(10 * (100 * (1 - load) - contactPenalty - r.body.summary.penalty)) / 10)
   const pedalPenalty = r.pedaling.penalty
   return {
     failed,

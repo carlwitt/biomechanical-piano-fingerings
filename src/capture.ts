@@ -7,7 +7,8 @@ import { defaults, pitchName } from './engine/types.ts'
 import type { Score, Mode, Side } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
 import { contactName, heatmaps, paintTraces } from './view/measurements.ts'
-import { timeline, formatTime } from './view/roll.ts'
+import { musicalClock } from './engine/grid.ts'
+import { timeline } from './view/roll.ts'
 
 // Separate deterministic, non-interactive entry point for offline rendering.
 let draw: (t: number) => void
@@ -32,7 +33,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
     <header>
       <div class="brand">Keyform</div><div class="divider"></div>
       <span id="title"></span>
-      <div class="clock"><span id="now"></span><span class="slash">/</span><span id="duration"></span></div>
+      <div class="clock"><span id="now"></span></div>
     </header>
     <section id="stage">
       <div id="scene"></div>
@@ -51,7 +52,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
     <div id="roll"><canvas></canvas><div id="cursor"></div></div>`
   const el = (id: string) => document.getElementById(id)!
   el('title').textContent = score.name
-  el('duration').textContent = formatTime(result.duration)
+  const clock = musicalClock(score)
   el('pedal').hidden = !result.pedaling.events.length
   const scene = createScene(el('scene'))
   const roll = timeline(el('roll'), () => {}, () => {})
@@ -61,7 +62,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
     roll.painter(paintTraces)
   }
   scene.load(result)
-  roll.load(result)
+  roll.load(result, clock)
   await document.fonts.ready
   const sideText = (side: Side, t: number) => result.strikes
     .filter(n => n.side === side && n.start <= t + .0005 && n.end > t)
@@ -70,7 +71,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
     const sample = Math.round(t * HZ)
     scene.time(sample / HZ)
     roll.time(t)
-    el('now').textContent = formatTime(t, stress ? 3 : 2)
+    el('now').textContent = clock.label(t)
     el('pedal').classList.toggle('on', pedalAt(result.pedaling.events, t) >= 0)
     if (maps) {
       maps(result, sample)

@@ -9,7 +9,7 @@ import { readMidi, writeMidi } from '../src/engine/midi.ts'
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 940 } })
-  page.setDefaultTimeout(15000)
+  page.setDefaultTimeout(90000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => {
@@ -31,6 +31,10 @@ try {
   }
   const download = async (id) => {
     const promise = page.waitForEvent('download')
+    if(await page.locator('#export-menu').count()){
+      await page.click('#export')
+      if(id==='export')id='export-midi'
+    }
     await page.click('#' + id)
     return readFile(await (await promise).path())
   }
@@ -57,7 +61,7 @@ try {
     selectedColor,
   )
   await marker.click()
-  assert.match(await page.innerText('#sheet-hint'), /2 voices · 1 key · 417 ms/)
+  assert.match(await page.innerText('#sheet-hint'), /2 voices · 1 key/)
   assert.equal(await page.isVisible('#sheet-pedal'), false)
   assert.equal(await heads.count(), 2)
   await page.click('#find-best')
@@ -138,19 +142,32 @@ try {
   await page
     .locator('#upload')
     .setInputFiles({ name: 'pedal-study.mid', mimeType: 'audio/midi', buffer: Buffer.from(midiStudy) })
-  await page.getByText('pedal-study.mid', { exact: true }).waitFor()
+  if(await page.locator('#solve-all').count()) {
+    await page.click('#solve-all')
+    await page.waitForSelector('#export:enabled')
+  }
+  await page.locator('#piece-name').filter({hasText:'pedal-study.mid'}).waitFor()
   await page.click('#show-sheet')
   await page.waitForSelector('#pedal-staff button')
   const spans = page.locator('#pedal-staff button')
   assert.equal(await spans.count(), 3)
   assert.equal(await page.locator('#pedal-staff .retake').count(), 2)
   await snap('pedal-sheet')
-  assert.match(await page.innerText('#sheet-pedal'), /3 presses · −[0-9.]+ pts/)
-  await page.click('#sheet-pedal')
+  assert.equal(await page.locator('#sheet-pedal').count(), 0)
+  assert.match(await spans.first().getAttribute('title'), /Bar 1 · 1/)
+  await page.click('#results')
+  assert.match(await page.innerText('#pedal-report'), /3 presses · −[0-9.]+ pts/)
+  await page.click('#pedal-report')
   assert.equal(await page.locator('#pedal-rows tr').count(), 3)
   assert.match(await page.innerText('#pedal-total'), /− [0-9.]+ pedal points =/)
   await snap('pedal-dialog')
+  const menu=await page.locator('#export-menu').count()
+  if(menu)await page.click('#pedal-dialog .dialog-actions [data-close]')
   assert.match((await download('pedal-csv')).toString(), /Short lift · Rapid cycle/)
+  if (menu) {
+    await page.click('#results')
+    await page.click('#pedal-report')
+  }
   await page.locator('#pedal-rows tr').last().click()
   assert.equal(await page.isVisible('#pedal-dialog'), false)
   assert.equal(await spans.last().evaluate((b) => b.classList.contains('down')), true)

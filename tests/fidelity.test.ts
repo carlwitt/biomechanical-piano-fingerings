@@ -5,6 +5,7 @@ import { action, contactStability, edgeMargin, strikeForce } from '../src/engine
 import { keyFor, SHARP_FRONT } from '../src/engine/keyboard.ts'
 import { compare, simulate, solve, planningSettings, HZ } from '../src/engine/simulate.ts'
 import { plan } from '../src/engine/planner.ts'
+import { scoreFromNotes } from '../src/engine/midi.ts'
 import { rows, asCsv } from '../src/engine/report.ts'
 import { transferCost } from '../src/engine/transfer.ts'
 import { defaults, type Strike } from '../src/engine/types.ts'
@@ -12,6 +13,23 @@ import { extendedCases, scaleScore } from '../research/scale-protocol.ts'
 
 const settings = { ...defaults, mode: 'left' as const }
 const score = scaleScore({ key: 'Db', tonic: 1, side: 'left', direction: 'ascending', octaves: 1, bpm: 120 })
+
+test('short excerpts compare opening-finger alternatives and retain explicit pins', () => {
+  const excerpt = scoreFromNotes('opening', 110, [48, 55, 60, 64].map((pitch, i) => ({
+    pitch, start: i * .181818, end: (i + 1) * .181818, velocity: 75,
+  })))
+  excerpt.notes = excerpt.notes.map(n => ({ ...n, staff: 2 }))
+  const steps: string[] = []
+  const result = solve(excerpt, defaults, undefined, step => steps.push(step))
+  const opening = steps.indexOf('Checking opening-finger alternatives')
+  assert.ok(opening >= 0)
+  assert.ok(steps.slice(opening + 1).some(step => step.startsWith('Evaluating alternative fingering')))
+  assert.deepEqual(result.solution.assignments.map(n => n.finger), [4, 3, 1, 2])
+  assert.equal(result.quality.matched, 4)
+  assert.equal(result.quality.extra.length, 0)
+  const pinned = solve(excerpt, defaults, { 0: { side: 'left', finger: 5 } })
+  assert.equal(pinned.solution.assignments.find(n => n.id === 0)?.finger, 5)
+})
 
 test('rank shared holds and per-note RMS fidelity before comfort, even with pedal', () => {
   const note = score.notes[0]

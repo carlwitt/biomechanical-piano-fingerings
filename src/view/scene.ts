@@ -5,9 +5,9 @@ import { HZ } from '../engine/simulate.ts'
 import type { Result } from '../engine/simulate.ts'
 import { sides } from '../engine/types.ts'
 import type { Point } from '../engine/types.ts'
-import { buildHand, buildInstrument } from './models.ts'
+import { buildBody, buildHand, buildInstrument } from './models.ts'
 
-export type CameraView = 'Perspective' | 'Overhead' | 'Side' | 'Keyboard'
+export type CameraView = 'Perspective' | 'Overhead' | 'Side' | 'Keyboard' | 'Pianist'
 
 export function createScene(container: HTMLElement) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
@@ -56,6 +56,7 @@ export function createScene(container: HTMLElement) {
   grid.material.depthWrite = false
   scene.add(floor, grid)
   const instrument = buildInstrument(scene)
+  const body = buildBody(scene)
   const hands = { left: buildHand(scene, 'left'), right: buildHand(scene, 'right') }
   function tag(className: string, value: string) {
     const el = document.createElement('span')
@@ -78,6 +79,7 @@ export function createScene(container: HTMLElement) {
     if (!result || !w || !h) return
     const index = Math.round(t * HZ) * 88
     instrument(result.depths, index)
+    body(result.body, t, skeleton, preset === 'Pianist')
     camera.updateMatrixWorld()
     const size = camera.position.distanceTo(controls.target) / h
     const occupied: { x: number; y: number }[] = []
@@ -112,15 +114,17 @@ export function createScene(container: HTMLElement) {
     let min = Math.min(...anchors), max = Math.max(...anchors)
     if (!anchors.length || view === 'Keyboard') { min = -530; max = 530 }
     const mid = (max + min) / 2
+    const pianist = view === 'Pianist'
     const side = view === 'Side'
     const top = view === 'Overhead' || view === 'Keyboard'
     const span = (max - min + 220 * result.settings.scale) * (side ? .68 : 1)
-    const field = Math.max(top ? 378 : side ? 390 : 312, span / camera.aspect)
+    const field = pianist ? Math.max(1080, 1620 / camera.aspect) : Math.max(top ? 378 : side ? 390 : 312, span / camera.aspect)
     const dist = field / (2 * Math.tan(camera.fov * Math.PI / 360))
     controls.maxDistance = Math.max(3600, dist * 1.4)
-    controls.target.set(mid, 13, -43)
+    if (pianist) controls.target.set(0, 117, 140)
+    else controls.target.set(mid, 13, -43)
     camera.position.copy(controls.target).addScaledVector(
-      (side ? new T.Vector3(.88, .43, .46) : top ? new T.Vector3(0, 1, .0001) :
+      (pianist ? new T.Vector3(.74, .59, -1) : side ? new T.Vector3(.88, .43, .46) : top ? new T.Vector3(0, 1, .0001) :
         new T.Vector3(.054, .84, .54)).normalize(), dist)
     controls.update()
     draw()

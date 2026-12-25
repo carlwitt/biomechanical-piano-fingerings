@@ -11,6 +11,7 @@ try {
   await page.goto(new URL('../dist/index.html', import.meta.url).href)
   await page.locator('#export:enabled').waitFor({ timeout: 90000 })
   await page.locator('#upload').setInputFiles('examples/study.musicxml')
+  await page.click('#solve-all')
   await page.waitForFunction(() => document.querySelectorAll('#annotations button').length === 12 &&
     document.querySelector('#auto-fingers:enabled'))
   const head = id => page.locator(`#engraving [data-note="${id}"]`).first()

@@ -25,6 +25,7 @@ export function simulateFingering(score: Score, settings: Settings, pins: PinMap
     automatic &&
     (automatic.score !== score ||
       automatic.settings.mode !== settings.mode ||
+      automatic.settings.armInertia !== settings.armInertia ||
       automatic.settings.scale !== settings.scale ||
       automatic.settings.lockStaffHands !== settings.lockStaffHands)
   )

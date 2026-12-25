@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { bodyAt, type Body } from '../engine/upper-body.ts'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { keys, LENGTH, PIVOT, SHARP_FRONT, WIDTH } from '../engine/keyboard.ts'
 import type { Key } from '../engine/keyboard.ts'
@@ -175,5 +176,86 @@ export function buildHand(scene: T.Scene, side: Side) {
         metacarpal.scale.y = metacarpal.position.distanceTo(joints[0].position)
       }
     }
+  }
+}
+
+// Arm shells are visual landmarks. The hand capsules alone drive the keys.
+export function buildBody(scene: T.Scene) {
+  const torso = new T.Group()
+  scene.add(torso)
+  const slate = material('#43546c', 0.59, 0.12)
+  const graphite = material('#30394b', 0.47, 0.24)
+  const steel = material('#a6bace', 0.43, 0.23)
+  const shell = new T.Group()
+  torso.add(shell)
+  const trunk = new T.LatheGeometry(
+    [
+      [0, 0],
+      [92, 0],
+      [114, 20],
+      [116, 121],
+      [129, 210],
+      [155, 320],
+      [155, 368],
+      [135, 403],
+      [89, 428],
+      [46, 439],
+      [0, 439],
+    ].map(([x, y]) => new T.Vector2(x, y)),
+    48,
+  )
+  const chest = mesh(shell, trunk, slate, 0, 0, -13)
+  chest.scale.z = 0.66
+  mesh(shell, new T.CylinderGeometry(43, 53, 78, 32), graphite, 0, 450, -11)
+  const head = mesh(shell, sphere, slate, 0, 545, -54)
+  head.scale.set(79, 106, 94)
+  head.rotation.x = -0.35
+
+  function link(mat: T.Material, start: number, end: number) {
+    const part = mesh(scene, new T.CylinderGeometry(end, start, 1, 24).translate(0, 0.5, 0), mat)
+    return (a: T.Vector3, b: T.Vector3, radiusScale: number) => {
+      part.visible = radiusScale > 0
+      if (!part.visible) return
+      align(part, a, b, radiusScale)
+      part.scale.y = a.distanceTo(b)
+    }
+  }
+  const spine = Array.from({ length: 5 }, () => link(steel, 10, 10))
+  const limbs = (['left', 'right'] as const).map((side) => {
+    const tint = material(colors[side], 0.43, 0.17)
+    const shoulder = mesh(scene, sphere, graphite),
+      elbow = mesh(scene, sphere, tint)
+    const clavicle = link(steel, 10, 10),
+      upper = link(slate, 44, 33),
+      lower = link(graphite, 32, 18)
+    const cuff = link(tint, 20, 19)
+    return (pose: ReturnType<typeof bodyAt>, skeleton: boolean, full: boolean) => {
+      const arm = pose.arms[side]
+      shoulder.visible = elbow.visible = !!arm
+      const origin = pose.base.joints[0].pivot
+      const a = arm?.shoulder ?? origin,
+        b = arm?.elbow ?? origin,
+        c = arm?.wrist ?? origin
+      const center = new T.Vector3(0, 395, 0).applyQuaternion(pose.base.rotation).add(pose.base.offset)
+      clavicle(center, a, arm && full ? (skeleton ? 0.75 : 3.1) : 0)
+      upper(a, b, arm ? (skeleton ? 0.18 : 1) : 0)
+      lower(b, c, arm ? (skeleton ? 0.26 : 1) : 0)
+      cuff(c.clone().lerp(b, 0.085), c.clone().lerp(b, 0.038), arm && !skeleton ? 1 : 0)
+      ball(shoulder, a, skeleton ? 15 : 49)
+      ball(elbow, b, skeleton ? 11 : 34)
+    }
+  })
+  return (body: Body, t: number, skeleton: boolean, full: boolean) => {
+    const pose = bodyAt(body, t)
+    const { base } = pose
+    torso.visible = full
+    shell.visible = !skeleton
+    torso.position.copy(base.offset)
+    torso.quaternion.copy(base.rotation)
+    const neck = new T.Vector3(0, 460, 0).applyQuaternion(base.rotation).add(base.offset)
+    spine.forEach((draw, i) =>
+      draw(base.joints[3 * i].pivot, base.joints[3 * i + 3]?.pivot ?? neck, full && skeleton ? 1 : 0),
+    )
+    limbs.forEach((update) => update(pose, skeleton, full))
   }
 }
