@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { assess, choicesOf, simulateFingering } from '../src/engine/ergonomics.ts'
 import { DOF, limits, Rig } from '../src/engine/hand.ts'
 import { examples } from '../src/engine/examples.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
@@ -56,6 +57,8 @@ test('Clair de lune clears both reported passages and passes the full replay che
   )
   const s = simulate(score)
   assert.equal(score.notes.length, 1492)
+  assert.ok(assess(s).possible, 'every strike must also use the assigned finger')
+  assert.equal(simulateFingering(score, s.settings, choicesOf(s), s), s, 'unchanged pins retain the same releases')
   assert.equal(s.quality.matched, score.notes.length)
   assert.deepEqual(s.quality.extra, [])
   assert.equal(s.viability.invalidCoordinates, 0)
@@ -83,12 +86,17 @@ test('Clair de lune clears both reported passages and passes the full replay che
 test('the native collision path detects an intersecting MuJoCo pose', () => {
   const fixtures = JSON.parse(readFileSync(new URL('../research/fk-reference.json', import.meta.url), 'utf8'))
   const rig = new Rig('right', 1)
-  const pose = rig.pose(Float64Array.from([0, 0, 0, ...fixtures[0].q, 0]))
-  let peak = 0
-  nativePairs(pose.native, (_a, _b, _pair, _d, mm) => {
-    peak = Math.max(peak, mm)
-  })
-  assert.ok(peak > 10)
+  // Maximum depth in mm from mj_fwdPosition with the inter-digit masks
+  // used in research/verify.py. The first fixture penetrates by less than 10 mm.
+  const reference = [7.976509489, 14.396744920, 12.792639986]
+  for (const [i, expected] of reference.entries()) {
+    const pose = rig.pose(Float64Array.from([0, 0, 0, ...fixtures[i].q, 0]))
+    let peak = 0
+    nativePairs(pose.native, (_a, _b, _pair, _d, mm) => {
+      peak = Math.max(peak, mm)
+    })
+    assert.ok(Math.abs(peak - expected) < 1e-6)
+  }
 })
 
 test('replay checks reject penetration and acceleration independently of a perfect note match', () => {

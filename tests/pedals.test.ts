@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import midiFile from 'midi-file'
+import { assess } from '../src/engine/assessment.ts'
+import { passage } from '../src/engine/explore.ts'
+import { readMidi, writeMidi } from '../src/engine/midi.ts'
+import { markedXML, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
+import { pedalAt, pedalTiming } from '../src/engine/pedal.ts'
+import { asCsv, pedalCsv } from '../src/engine/report.ts'
+import { simulate } from '../src/engine/simulate.ts'
+import type { PedalSpan } from '../src/engine/types.ts'
+
+const xml = readFileSync(new URL('../examples/study.musicxml', import.meta.url), 'utf8')
+const score = readMusicXML(xml, 'study')
+const timing = (pedal: PedalSpan[]) => pedalTiming({ ...score, pedal })
+
+test('timing checks separate short presses, brief lifts and rapid cycles with a bounded deduction', () => {
+  assert.deepEqual(pedalTiming(score), { penalty: 0, flagged: 0, events: [] })
+  assert.equal(
+    timing([
+      { start: 0, end: 0.14 },
+      { start: 0.18, end: 0.26 },
+    ]).penalty,
+    0,
+  )
+  const isolated = timing([{ start: 0, end: 0.01 }])
+  assert.ok(isolated.penalty > timing([{ start: 0, end: 0.04 }]).penalty)
+  assert.ok(isolated.penalty < 10)
+  const brief = timing([
+    { start: 0, end: 1 },
+    { start: 1.005, end: 2 },
+  ]).events[1]
+  assert.ok(brief.quick > 0 && !brief.rapid && !brief.short)
+  const fast = timing([
+    { start: 0, end: 0.08 },
+    { start: 0.13, end: 0.3 },
+  ]).events[1]
+  assert.ok(fast.rapid > 0 && !fast.short && !fast.quick)
+  const clipped = passage(
+    {
+      ...score,
+      pedal: [
+        { start: 0.2, end: 0.5 },
+        { start: 0.56, end: 1.5 },
+      ],
+    },
+    0.49,
+    0.57,
+  )
+  assert.equal(pedalTiming(clipped).penalty, 0)
+  assert.equal(pedalTiming(clipped).events[1].cycle, null)
+  const normal = simulate(score)
+  const quick = simulate({ ...score, pedal: [{ start: 0, end: 0.01 }] })
+  assert.ok(assess(quick).possible)
+  assert.equal(assess(normal).comfort, assess(quick).handComfort)
+  assert.equal(assess(quick).comfort, Math.round((assess(normal).comfort - isolated.penalty) * 10) / 10)
+})
+
+test('a notated change retains two spans and supplies no measured lift time', () => {
+  const direction = (type: string, offset: number) =>
+    '<direction><direction-type><pedal type="' +
+    type +
+    '"/></direction-type><offset>' +
+    offset +
+    '</offset></direction>'
+  const s = readMusicXML(
+    xml.replace('<note>', direction('start', 0) + direction('change', 2) + direction('stop', 4) + '<note>'),
+    'study',
+  )
+  assert.deepEqual(s.pedal, [
+    { start: 0, end: 0.625 },
+    { start: 0.625, end: 1.25 },
+  ])
+  assert.equal(pedalTiming(s).flagged, 0)
+  assert.equal(pedalAt(s.pedal!, 0), 0)
+  assert.equal(pedalAt(s.pedal!, 0.625), 1)
+  assert.equal(pedalAt(s.pedal!, 1.25), -1)
+  const saved = markedXML(s.notation!, {})
+  assert.equal(saved.match(/<pedal /g)?.length, 3)
+  assert.deepEqual(readMusicXML(saved, 'saved').pedal, s.pedal)
+})
+
+test('damper playback directives also produce printable pedal markings', () => {
+  const s = readMusicXML(
+    xml.replace(
+      '<note>',
+      '<sound damper-pedal="yes"><offset>1</offset></sound><sound damper-pedal="75"><offset>2</offset></sound><sound damper-pedal="0"><offset>3</offset></sound><note>',
+    ),
+    'sound',
+  )
+  assert.deepEqual(s.pedal, [{ start: 0.3125, end: 0.9375 }])
+  const saved = markedXML(s.notation!, {})
+  assert.match(saved, /<pedal type="start" line="yes"/)
+  assert.match(saved, /<pedal type="stop" line="yes"/)
+  assert.equal(saved.match(/<pedal /g)?.length, 2)
+  assert.deepEqual(readMusicXML(saved, 'saved').pedal, s.pedal)
+  const mixed = xml.replace(
+    '<note>',
+    '<direction><direction-type><pedal type="start"/></direction-type></direction><sound damper-pedal="no"><offset>3</offset></sound><note>',
+  )
+  const marked = markedXML(readMusicXML(mixed, 'mixed').notation!, {})
+  assert.equal(marked.match(/<pedal /g)?.length, 2)
+  assert.deepEqual(readMusicXML(marked, 'marked').pedal, [{ start: 0, end: 0.9375 }])
+})
+
+test('Study MIDI preserves short retakes in both channels, reports, and printable MusicXML', () => {
+  const pedal = [{start:0,end:.01},{start:.02,end:.5},{start:.51,end:2}]
+  const s = readMidi(writeMidi(score.notes,pedal),'pedal study')
+  const r = simulate(s)
+  assert.deepEqual([r.pedaling.events.length, r.pedaling.flagged], [3, 3])
+  assert.ok(assess(r).possible)
+  assert.ok(assess(r).comfort < assess(r).handComfort)
+  assert.match(asCsv(r), /voices,pedal_at_strike,pedal_number/)
+  assert.match(pedalCsv(r), /Short press/)
+  assert.match(pedalCsv(r), /Short lift · Rapid cycle/)
+  const printed = markedXML(notationFor(s, {}), {})
+  const saved = markedXML(readMusicXML(printed, 'printed').notation!, {})
+  assert.equal(saved.match(/<pedal /g)?.length, 4)
+  assert.equal(printed.match(/<pedal type="change"/g)?.length, 2)
+  assert.equal(printed.match(/<sound damper-pedal="no"/g)?.length, 3)
+  const midi = writeMidi(r.strikes, s.pedal)
+  const events = midiFile.parseMidi(midi).tracks.flat()
+  for (const channel of [0, 1]) {
+    const values = events.flatMap((e) =>
+      e.type === 'controller' && e.controllerType === 64 && e.channel === channel ? [e.value] : [],
+    )
+    assert.deepEqual(values, [127, 0, 127, 0, 127, 0])
+  }
+  for (const other of [readMusicXML(printed, 'printed'), readMidi(midi, 'midi')]) {
+    assert.equal(other.pedal!.length, 3)
+    for (const [i, p] of other.pedal!.entries()) {
+      assert.ok(Math.abs(p.start - s.pedal![i].start) < 0.00027 && Math.abs(p.end - s.pedal![i].end) < 0.00027)
+    }
+    assert.equal(pedalTiming(other).flagged, 3)
+  }
+})

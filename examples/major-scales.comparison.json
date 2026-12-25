@@ -1,0 +1,4709 @@
+{
+  "generatedAt": "2026-12-25T07:42:19.825Z",
+  "sources": [
+    "https://www.pianoscales.org/major.html",
+    "https://learnpianogame.com/guides/piano-scale-fingering-chart/",
+    "https://www.masterpiano.com/piano-scales/b-flat-major"
+  ],
+  "settings": {
+    "mode": "both",
+    "scale": 1.06,
+    "lockStaffHands": true
+  },
+  "protocol": "12 distinct major-key pitch classes; one octave, hands separately; ascending and descending independently. RH tonics C4-B4, LH C3-B3. 120 BPM eighth notes, 250 ms onsets, 200 ms holds, velocity 70, no pedal. Default simulate() including local replay review; references never supplied to planner.",
+  "caveats": "These are published pedagogical conventions, not unique correct fingerings or a professional performance dataset. Bb RH starting finger 2 is primary; 4 is an accepted sourced alternative. Descending references reverse the ascending sequence. Replay diagnostics evaluate the computed fingering, not the reference fingering.",
+  "summary": {
+    "cases": 48,
+    "notes": 384,
+    "agreeingNotes": 254,
+    "exactSequences": 24,
+    "exactOrAcceptedVariant": 24,
+    "matchedAttacks": 384,
+    "extras": 0,
+    "replayPassed": 48
+  },
+  "results": [
+    {
+      "key": "C",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        60,
+        62,
+        64,
+        65,
+        67,
+        69,
+        71,
+        72
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000011804405911086668,
+      "holdErrorMs": 6.187519629939506,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 72.9461441040039,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 23.267425537109375,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.391554832458496,
+          "part": 33,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "C",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        72,
+        71,
+        69,
+        67,
+        65,
+        64,
+        62,
+        60
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000008019136771286739,
+      "holdErrorMs": 6.187522519411119,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.48059844970703,
+          "part": 25,
+          "frame": 522
+        },
+        "palm": {
+          "value": 22.983570098876953,
+          "part": 32,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 14.857046127319336,
+          "part": 33,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "C",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        48,
+        50,
+        52,
+        53,
+        55,
+        57,
+        59,
+        60
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000008019136771286739,
+      "holdErrorMs": 6.187522519411119,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.48059844970703,
+          "part": 8,
+          "frame": 522
+        },
+        "palm": {
+          "value": 22.983570098876953,
+          "part": 15,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 14.857046127319336,
+          "part": 16,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "C",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        60,
+        59,
+        57,
+        55,
+        53,
+        52,
+        50,
+        48
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000011804405911086668,
+      "holdErrorMs": 6.187519629939506,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 72.9461441040039,
+          "part": 2,
+          "frame": 342
+        },
+        "palm": {
+          "value": 23.267425537109375,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.391554832458496,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "Db/C#",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        61,
+        63,
+        65,
+        66,
+        68,
+        70,
+        72,
+        73
+      ],
+      "reference": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        4,
+        5
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        4,
+        5
+      ],
+      "agreement": 6,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000023176259973667346,
+      "holdErrorMs": 16.612970118454417,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 75.27315521240234,
+          "part": 19,
+          "frame": 252
+        },
+        "palm": {
+          "value": 26.818937301635742,
+          "part": 32,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 18.830772399902344,
+          "part": 33,
+          "frame": 252
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 7,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 8,
+          "pitch": 73,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    },
+    {
+      "key": "Db/C#",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        73,
+        72,
+        70,
+        68,
+        66,
+        65,
+        63,
+        61
+      ],
+      "reference": [
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 0,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.0036057214758272726,
+      "holdErrorMs": 0.874238276035423,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.9493179321289,
+          "part": 19,
+          "frame": 540
+        },
+        "palm": {
+          "value": 23.788543701171875,
+          "part": 32,
+          "frame": 523
+        },
+        "wrist": {
+          "value": 19.28048324584961,
+          "part": 33,
+          "frame": 523
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 73,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 6,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 66,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 3,
+          "pitch": 65,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 1,
+          "pitch": 61,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        }
+      ]
+    },
+    {
+      "key": "Db/C#",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        49,
+        51,
+        53,
+        54,
+        56,
+        58,
+        60,
+        61
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        4,
+        4,
+        3,
+        2,
+        1,
+        2
+      ],
+      "played": [
+        5,
+        4,
+        4,
+        4,
+        3,
+        2,
+        1,
+        2
+      ],
+      "agreement": 4,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000022032293885143606,
+      "holdErrorMs": 19.790029965318777,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 70.36085510253906,
+          "part": 11,
+          "frame": 245
+        },
+        "palm": {
+          "value": 25.489240646362305,
+          "part": 15,
+          "frame": 246
+        },
+        "wrist": {
+          "value": 22.974576950073242,
+          "part": 16,
+          "frame": 246
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 49,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 2,
+          "pitch": 51,
+          "reference": 2,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 3,
+          "pitch": 53,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 8,
+          "pitch": 61,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Db/C#",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        61,
+        60,
+        58,
+        56,
+        54,
+        53,
+        51,
+        49
+      ],
+      "reference": [
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        1,
+        2,
+        2,
+        3,
+        1,
+        3,
+        4
+      ],
+      "played": [
+        2,
+        1,
+        2,
+        2,
+        3,
+        1,
+        3,
+        4
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000014596751016227039,
+      "holdErrorMs": 9.89501809740028,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 32.69401931762695,
+          "part": 2,
+          "frame": 522
+        },
+        "palm": {
+          "value": 12.894265174865723,
+          "part": 15,
+          "frame": 522
+        },
+        "wrist": {
+          "value": 11.945561408996582,
+          "part": 16,
+          "frame": 522
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 61,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 5,
+          "pitch": 56,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 54,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 51,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 1,
+          "pitch": 49,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        }
+      ]
+    },
+    {
+      "key": "D",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        62,
+        64,
+        66,
+        67,
+        69,
+        71,
+        73,
+        74
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000009735082073802914,
+      "holdErrorMs": 5.711765170864039,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 51.72237014770508,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 15.557085037231445,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 12.107088088989258,
+          "part": 33,
+          "frame": 630
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "D",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        74,
+        73,
+        71,
+        69,
+        67,
+        66,
+        64,
+        62
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000004873251094328346,
+      "holdErrorMs": 5.711763750939666,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 49.955665588378906,
+          "part": 25,
+          "frame": 524
+        },
+        "palm": {
+          "value": 15.312515258789062,
+          "part": 32,
+          "frame": 246
+        },
+        "wrist": {
+          "value": 13.062215805053711,
+          "part": 33,
+          "frame": 246
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "D",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        50,
+        52,
+        54,
+        55,
+        57,
+        59,
+        61,
+        62
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000007447150993100671,
+      "holdErrorMs": 6.187517775154632,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.3132553100586,
+          "part": 8,
+          "frame": 522
+        },
+        "palm": {
+          "value": 23.0198974609375,
+          "part": 15,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 14.772828102111816,
+          "part": 16,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "D",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        62,
+        61,
+        59,
+        57,
+        55,
+        54,
+        52,
+        50
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.2400842546404769,
+      "holdErrorMs": 6.427590801963139,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.82781982421875,
+          "part": 8,
+          "frame": 538
+        },
+        "palm": {
+          "value": 23.553197860717773,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.575849533081055,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "Eb",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        63,
+        65,
+        67,
+        68,
+        70,
+        72,
+        74,
+        75
+      ],
+      "reference": [
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5,
+        5
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5,
+        5
+      ],
+      "agreement": 0,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000017810020930264514,
+      "holdErrorMs": 16.082525582974704,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.47695922851562,
+          "part": 19,
+          "frame": 252
+        },
+        "palm": {
+          "value": 23.952497482299805,
+          "part": 32,
+          "frame": 690
+        },
+        "wrist": {
+          "value": 23.378829956054688,
+          "part": 33,
+          "frame": 690
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 2,
+          "pitch": 65,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 3,
+          "pitch": 67,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 4,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 5,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 7,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 8,
+          "pitch": 75,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    },
+    {
+      "key": "Eb",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        75,
+        74,
+        72,
+        70,
+        68,
+        67,
+        65,
+        63
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "played": [
+        5,
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "agreement": 0,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000014882796557647016,
+      "holdErrorMs": 16.08253017962762,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.3653335571289,
+          "part": 31,
+          "frame": 155
+        },
+        "palm": {
+          "value": 22.84784698486328,
+          "part": 32,
+          "frame": 156
+        },
+        "wrist": {
+          "value": 21.025047302246094,
+          "part": 33,
+          "frame": 156
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 75,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 6,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 5,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 3,
+          "pitch": 67,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 2,
+          "pitch": 65,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 1,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Eb",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        51,
+        53,
+        55,
+        56,
+        58,
+        60,
+        62,
+        63
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "played": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "agreement": 1,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001574062336723303,
+      "holdErrorMs": 11.728773678858829,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.48797607421875,
+          "part": 8,
+          "frame": 612
+        },
+        "palm": {
+          "value": 23.28529930114746,
+          "part": 15,
+          "frame": 612
+        },
+        "wrist": {
+          "value": 15.141711235046387,
+          "part": 16,
+          "frame": 612
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 51,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 2,
+          "pitch": 53,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 56,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 58,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 6,
+          "pitch": 60,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 7,
+          "pitch": 62,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 8,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Eb",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        63,
+        62,
+        60,
+        58,
+        56,
+        55,
+        53,
+        51
+      ],
+      "reference": [
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001552209706601193,
+      "holdErrorMs": 11.728778412908293,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.10523986816406,
+          "part": 2,
+          "frame": 252
+        },
+        "palm": {
+          "value": 23.138763427734375,
+          "part": 15,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 15.197041511535645,
+          "part": 16,
+          "frame": 252
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 7,
+          "pitch": 62,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 60,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 5,
+          "pitch": 58,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 56,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        }
+      ]
+    },
+    {
+      "key": "E",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        64,
+        66,
+        68,
+        69,
+        71,
+        73,
+        75,
+        76
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000012022808304479327,
+      "holdErrorMs": 5.541265247308788,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 47.29178237915039,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 12.736430168151855,
+          "part": 32,
+          "frame": 540
+        },
+        "wrist": {
+          "value": 12.115220069885254,
+          "part": 33,
+          "frame": 540
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "E",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        76,
+        75,
+        73,
+        71,
+        69,
+        68,
+        66,
+        64
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000014596661671029132,
+      "holdErrorMs": 5.541270223786227,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 59.900142669677734,
+          "part": 25,
+          "frame": 524
+        },
+        "palm": {
+          "value": 13.316349029541016,
+          "part": 32,
+          "frame": 336
+        },
+        "wrist": {
+          "value": 11.856827735900879,
+          "part": 33,
+          "frame": 336
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "E",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        52,
+        54,
+        56,
+        57,
+        59,
+        61,
+        63,
+        64
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000014310667081907091,
+      "holdErrorMs": 6.704518749114915,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.13695526123047,
+          "part": 2,
+          "frame": 516
+        },
+        "palm": {
+          "value": 25.01217269897461,
+          "part": 15,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 16.255908966064453,
+          "part": 16,
+          "frame": 516
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "E",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        64,
+        63,
+        61,
+        59,
+        57,
+        56,
+        54,
+        52
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.34300208219305295,
+      "holdErrorMs": 7.04750597658637,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 75.17507934570312,
+          "part": 2,
+          "frame": 342
+        },
+        "palm": {
+          "value": 26.818384170532227,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 18.883996963500977,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "F",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        65,
+        67,
+        69,
+        70,
+        72,
+        74,
+        76,
+        77
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        1,
+        2,
+        3,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        1,
+        2,
+        3,
+        3,
+        4,
+        5
+      ],
+      "agreement": 2,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00000859112088413827,
+      "holdErrorMs": 16.08251406477307,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 70.17411804199219,
+          "part": 25,
+          "frame": 515
+        },
+        "palm": {
+          "value": 14.717218399047852,
+          "part": 32,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 11.516523361206055,
+          "part": 33,
+          "frame": 516
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 3,
+          "pitch": 69,
+          "reference": 3,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 4,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 5,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 7,
+          "pitch": 76,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 8,
+          "pitch": 77,
+          "reference": 4,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    },
+    {
+      "key": "F",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        77,
+        76,
+        74,
+        72,
+        70,
+        69,
+        67,
+        65
+      ],
+      "reference": [
+        4,
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        3,
+        2,
+        1,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        3,
+        2,
+        1,
+        2,
+        1
+      ],
+      "agreement": 2,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000006303197158663565,
+      "holdErrorMs": 16.082515911536014,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 68.83904266357422,
+          "part": 25,
+          "frame": 335
+        },
+        "palm": {
+          "value": 16.2598819732666,
+          "part": 32,
+          "frame": 336
+        },
+        "wrist": {
+          "value": 13.135016441345215,
+          "part": 33,
+          "frame": 336
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 77,
+          "reference": 4,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 76,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 6,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 3,
+          "pitch": 69,
+          "reference": 3,
+          "planned": 1,
+          "played": 1
+        }
+      ]
+    },
+    {
+      "key": "F",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        53,
+        55,
+        57,
+        58,
+        60,
+        62,
+        64,
+        65
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000008305123991303454,
+      "holdErrorMs": 6.18752191130633,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.29183959960938,
+          "part": 8,
+          "frame": 522
+        },
+        "palm": {
+          "value": 23.118999481201172,
+          "part": 15,
+          "frame": 522
+        },
+        "wrist": {
+          "value": 15.08457088470459,
+          "part": 16,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "F",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        65,
+        64,
+        62,
+        60,
+        58,
+        57,
+        55,
+        53
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000010088471377733832,
+      "holdErrorMs": 6.187519142454648,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 72.95008850097656,
+          "part": 2,
+          "frame": 342
+        },
+        "palm": {
+          "value": 23.080245971679688,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.175859451293945,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "F#/Gb",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        66,
+        68,
+        70,
+        71,
+        73,
+        75,
+        77,
+        78
+      ],
+      "reference": [
+        2,
+        3,
+        4,
+        1,
+        2,
+        3,
+        1,
+        2
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000024387622050286994,
+      "holdErrorMs": 0.02889858381851726,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 70.47727966308594,
+          "part": 31,
+          "frame": 703
+        },
+        "palm": {
+          "value": 12.83110237121582,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 11.89490795135498,
+          "part": 33,
+          "frame": 342
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 66,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 2,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 3,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 7,
+          "pitch": 77,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 8,
+          "pitch": 78,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    },
+    {
+      "key": "F#/Gb",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        78,
+        77,
+        75,
+        73,
+        71,
+        70,
+        68,
+        66
+      ],
+      "reference": [
+        2,
+        1,
+        3,
+        2,
+        1,
+        4,
+        3,
+        2
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000017170613222927678,
+      "holdErrorMs": 0.09032746892322085,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 70.45263671875,
+          "part": 31,
+          "frame": 177
+        },
+        "palm": {
+          "value": 17.046016693115234,
+          "part": 32,
+          "frame": 156
+        },
+        "wrist": {
+          "value": 14.516901969909668,
+          "part": 33,
+          "frame": 156
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 78,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 77,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 3,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 1,
+          "pitch": 66,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        }
+      ]
+    },
+    {
+      "key": "F#/Gb",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        54,
+        56,
+        58,
+        59,
+        61,
+        63,
+        65,
+        66
+      ],
+      "reference": [
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1,
+        4
+      ],
+      "alternatives": [],
+      "planned": [
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1,
+        2
+      ],
+      "played": [
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1,
+        2
+      ],
+      "agreement": 7,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000024606063110665932,
+      "holdErrorMs": 6.70453062152631,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.55876159667969,
+          "part": 8,
+          "frame": 432
+        },
+        "palm": {
+          "value": 24.90218162536621,
+          "part": 15,
+          "frame": 426
+        },
+        "wrist": {
+          "value": 16.135786056518555,
+          "part": 16,
+          "frame": 426
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 66,
+          "reference": 4,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "F#/Gb",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        66,
+        65,
+        63,
+        61,
+        59,
+        58,
+        56,
+        54
+      ],
+      "reference": [
+        4,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4
+      ],
+      "played": [
+        2,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4
+      ],
+      "agreement": 7,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001917239404736204,
+      "holdErrorMs": 6.704522086603458,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 75.27300262451172,
+          "part": 2,
+          "frame": 432
+        },
+        "palm": {
+          "value": 26.818584442138672,
+          "part": 15,
+          "frame": 432
+        },
+        "wrist": {
+          "value": 18.8303279876709,
+          "part": 16,
+          "frame": 432
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 66,
+          "reference": 4,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "G",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        67,
+        69,
+        71,
+        72,
+        74,
+        76,
+        78,
+        79
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000009802481590326373,
+      "holdErrorMs": 6.187516965253673,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 72.9461441040039,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 23.267425537109375,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.391554832458496,
+          "part": 33,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "G",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        79,
+        78,
+        76,
+        74,
+        72,
+        71,
+        69,
+        67
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000006589187404038022,
+      "holdErrorMs": 6.187515576098964,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.52106475830078,
+          "part": 25,
+          "frame": 522
+        },
+        "palm": {
+          "value": 22.968015670776367,
+          "part": 32,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 14.862391471862793,
+          "part": 33,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "G",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        55,
+        57,
+        59,
+        60,
+        62,
+        64,
+        66,
+        67
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000008019133995729177,
+      "holdErrorMs": 6.187521178284965,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.32620239257812,
+          "part": 8,
+          "frame": 522
+        },
+        "palm": {
+          "value": 23.058809280395508,
+          "part": 15,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 14.781892776489258,
+          "part": 16,
+          "frame": 522
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "G",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        67,
+        66,
+        64,
+        62,
+        60,
+        59,
+        57,
+        55
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000009802480438469985,
+      "holdErrorMs": 6.187516584927409,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.52024841308594,
+          "part": 2,
+          "frame": 342
+        },
+        "palm": {
+          "value": 23.5510196685791,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 15.573708534240723,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "Ab",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        68,
+        70,
+        72,
+        73,
+        75,
+        77,
+        79,
+        80
+      ],
+      "reference": [
+        3,
+        4,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5,
+        5
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5,
+        5
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000024606200139942747,
+      "holdErrorMs": 16.558279562162255,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.49873352050781,
+          "part": 25,
+          "frame": 246
+        },
+        "palm": {
+          "value": 26.263525009155273,
+          "part": 32,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 22.693769454956055,
+          "part": 33,
+          "frame": 690
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 2,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 77,
+          "reference": 1,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 7,
+          "pitch": 79,
+          "reference": 2,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 8,
+          "pitch": 80,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    },
+    {
+      "key": "Ab",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        80,
+        79,
+        77,
+        75,
+        73,
+        72,
+        70,
+        68
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        3,
+        2,
+        1,
+        4,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 0,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.004874004439950341,
+      "holdErrorMs": 0.6852793219245465,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.36376190185547,
+          "part": 19,
+          "frame": 539
+        },
+        "palm": {
+          "value": 24.41916275024414,
+          "part": 32,
+          "frame": 524
+        },
+        "wrist": {
+          "value": 20.0567626953125,
+          "part": 33,
+          "frame": 524
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 80,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 79,
+          "reference": 2,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 6,
+          "pitch": 77,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 75,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 73,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 3,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 70,
+          "reference": 4,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 1,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 1,
+          "played": 1
+        }
+      ]
+    },
+    {
+      "key": "Ab",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        56,
+        58,
+        60,
+        61,
+        63,
+        65,
+        67,
+        68
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "played": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "agreement": 1,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000021746255567112183,
+      "holdErrorMs": 6.187528262812624,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 72.28433990478516,
+          "part": 8,
+          "frame": 613
+        },
+        "palm": {
+          "value": 22.90928840637207,
+          "part": 15,
+          "frame": 606
+        },
+        "wrist": {
+          "value": 14.831543922424316,
+          "part": 16,
+          "frame": 613
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 56,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 2,
+          "pitch": 58,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 61,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 6,
+          "pitch": 65,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 7,
+          "pitch": 67,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 8,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Ab",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        68,
+        67,
+        65,
+        63,
+        61,
+        60,
+        58,
+        56
+      ],
+      "reference": [
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        3,
+        4
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        3,
+        4
+      ],
+      "agreement": 1,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000012662216872239007,
+      "holdErrorMs": 6.187519083467569,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.01714324951172,
+          "part": 2,
+          "frame": 252
+        },
+        "palm": {
+          "value": 23.09623146057129,
+          "part": 15,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 15.161781311035156,
+          "part": 16,
+          "frame": 252
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 7,
+          "pitch": 67,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 65,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 5,
+          "pitch": 63,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 61,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 58,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 1,
+          "pitch": 56,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        }
+      ]
+    },
+    {
+      "key": "A",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        69,
+        71,
+        73,
+        74,
+        76,
+        78,
+        80,
+        81
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00000687517726083442,
+      "holdErrorMs": 5.670511442000925,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 51.42930221557617,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 14.70848274230957,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 12.093091011047363,
+          "part": 33,
+          "frame": 540
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "A",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        81,
+        80,
+        78,
+        76,
+        74,
+        73,
+        71,
+        69
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000010020924604003945,
+      "holdErrorMs": 5.670517718056725,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 55.94136047363281,
+          "part": 25,
+          "frame": 524
+        },
+        "palm": {
+          "value": 14.407829284667969,
+          "part": 32,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 11.858561515808105,
+          "part": 33,
+          "frame": 336
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "A",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        57,
+        59,
+        61,
+        62,
+        64,
+        66,
+        68,
+        69
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001002096629287852,
+      "holdErrorMs": 6.663269090256406,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.1919937133789,
+          "part": 8,
+          "frame": 522
+        },
+        "palm": {
+          "value": 24.598262786865234,
+          "part": 15,
+          "frame": 516
+        },
+        "wrist": {
+          "value": 16.009387969970703,
+          "part": 16,
+          "frame": 516
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "A",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        69,
+        68,
+        66,
+        64,
+        62,
+        61,
+        59,
+        57
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.2567046613882601,
+      "holdErrorMs": 6.919958961220399,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.62703704833984,
+          "part": 8,
+          "frame": 336
+        },
+        "palm": {
+          "value": 26.264846801757812,
+          "part": 15,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 18.558977127075195,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "Bb",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        70,
+        72,
+        74,
+        75,
+        77,
+        79,
+        81,
+        82
+      ],
+      "reference": [
+        2,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alternatives": [
+        "41231234"
+      ],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        1,
+        2,
+        3,
+        4
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        1,
+        2,
+        3,
+        4
+      ],
+      "agreement": 5,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.08750302086255046,
+      "holdErrorMs": 12.979517483017796,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.481201171875,
+          "part": 19,
+          "frame": 252
+        },
+        "palm": {
+          "value": 23.449405670166016,
+          "part": 32,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 15.503479957580566,
+          "part": 33,
+          "frame": 252
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 2,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 3,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 4,
+          "pitch": 75,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Bb",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        82,
+        81,
+        79,
+        77,
+        75,
+        74,
+        72,
+        70
+      ],
+      "reference": [
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1,
+        2
+      ],
+      "alternatives": [
+        "43213214"
+      ],
+      "planned": [
+        5,
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "played": [
+        5,
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "agreement": 1,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000011451016086738708,
+      "holdErrorMs": 16.082530622076394,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.44503784179688,
+          "part": 31,
+          "frame": 155
+        },
+        "palm": {
+          "value": 23.014257431030273,
+          "part": 32,
+          "frame": 156
+        },
+        "wrist": {
+          "value": 21.190454483032227,
+          "part": 33,
+          "frame": 156
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 82,
+          "reference": 4,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 7,
+          "pitch": 81,
+          "reference": 3,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 6,
+          "pitch": 79,
+          "reference": 2,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 5,
+          "pitch": 77,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 75,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 3,
+          "pitch": 74,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 2,
+          "pitch": 72,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        }
+      ]
+    },
+    {
+      "key": "Bb",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        58,
+        60,
+        62,
+        63,
+        65,
+        67,
+        69,
+        70
+      ],
+      "reference": [
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "played": [
+        4,
+        3,
+        1,
+        3,
+        2,
+        1,
+        3,
+        2
+      ],
+      "agreement": 1,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001116488632796342,
+      "holdErrorMs": 11.858020088934621,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 76.53296661376953,
+          "part": 8,
+          "frame": 612
+        },
+        "palm": {
+          "value": 22.987777709960938,
+          "part": 15,
+          "frame": 606
+        },
+        "wrist": {
+          "value": 14.85557746887207,
+          "part": 16,
+          "frame": 612
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 58,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 2,
+          "pitch": 60,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 4,
+          "pitch": 63,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 65,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 6,
+          "pitch": 67,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 7,
+          "pitch": 69,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 8,
+          "pitch": 70,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "Bb",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        70,
+        69,
+        67,
+        65,
+        63,
+        62,
+        60,
+        58
+      ],
+      "reference": [
+        3,
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3
+      ],
+      "alternatives": [],
+      "planned": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3
+      ],
+      "played": [
+        2,
+        3,
+        1,
+        2,
+        3,
+        1,
+        2,
+        3
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000010374466022367024,
+      "holdErrorMs": 11.858022511901622,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 73.13078308105469,
+          "part": 2,
+          "frame": 252
+        },
+        "palm": {
+          "value": 23.32460594177246,
+          "part": 15,
+          "frame": 252
+        },
+        "wrist": {
+          "value": 15.402417182922363,
+          "part": 16,
+          "frame": 252
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 8,
+          "pitch": 70,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 7,
+          "pitch": 69,
+          "reference": 1,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 67,
+          "reference": 2,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 5,
+          "pitch": 65,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 4,
+          "pitch": 63,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        }
+      ]
+    },
+    {
+      "key": "B",
+      "side": "right",
+      "direction": "ascending",
+      "pitches": [
+        71,
+        73,
+        75,
+        76,
+        78,
+        80,
+        82,
+        83
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.00001631248520983508,
+      "holdErrorMs": 0.000018878790350451702,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 33.32852554321289,
+          "part": 19,
+          "frame": 342
+        },
+        "palm": {
+          "value": 12.927433967590332,
+          "part": 32,
+          "frame": 342
+        },
+        "wrist": {
+          "value": 11.939642906188965,
+          "part": 33,
+          "frame": 342
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "B",
+      "side": "right",
+      "direction": "descending",
+      "pitches": [
+        83,
+        82,
+        80,
+        78,
+        76,
+        75,
+        73,
+        71
+      ],
+      "reference": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        2,
+        1,
+        3,
+        2,
+        1
+      ],
+      "agreement": 8,
+      "exact": true,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000018886411115581758,
+      "holdErrorMs": 0.00002183684641443584,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 36.223052978515625,
+          "part": 25,
+          "frame": 520
+        },
+        "palm": {
+          "value": 11.175092697143555,
+          "part": 32,
+          "frame": 180
+        },
+        "wrist": {
+          "value": 10.83134937286377,
+          "part": 33,
+          "frame": 702
+        }
+      },
+      "mismatches": []
+    },
+    {
+      "key": "B",
+      "side": "left",
+      "direction": "ascending",
+      "pitches": [
+        59,
+        61,
+        63,
+        64,
+        66,
+        68,
+        70,
+        71
+      ],
+      "reference": [
+        4,
+        3,
+        2,
+        1,
+        4,
+        3,
+        2,
+        1
+      ],
+      "alternatives": [],
+      "planned": [
+        5,
+        4,
+        3,
+        1,
+        3,
+        2,
+        2,
+        1
+      ],
+      "played": [
+        5,
+        4,
+        3,
+        1,
+        3,
+        2,
+        2,
+        1
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.000016598581134563695,
+      "holdErrorMs": 16.55827162193964,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 77.01840209960938,
+          "part": 2,
+          "frame": 425
+        },
+        "palm": {
+          "value": 25.6833553314209,
+          "part": 15,
+          "frame": 425
+        },
+        "wrist": {
+          "value": 16.768590927124023,
+          "part": 16,
+          "frame": 425
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 1,
+          "pitch": 59,
+          "reference": 4,
+          "planned": 5,
+          "played": 5
+        },
+        {
+          "degree": 2,
+          "pitch": 61,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 3,
+          "pitch": 63,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 5,
+          "pitch": 66,
+          "reference": 4,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 6,
+          "pitch": 68,
+          "reference": 3,
+          "planned": 2,
+          "played": 2
+        }
+      ]
+    },
+    {
+      "key": "B",
+      "side": "left",
+      "direction": "descending",
+      "pitches": [
+        71,
+        70,
+        68,
+        66,
+        64,
+        63,
+        61,
+        59
+      ],
+      "reference": [
+        1,
+        2,
+        3,
+        4,
+        1,
+        2,
+        3,
+        4
+      ],
+      "alternatives": [],
+      "planned": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "played": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "agreement": 3,
+      "exact": false,
+      "acceptedVariant": false,
+      "matched": 8,
+      "extra": 0,
+      "onsetErrorMs": 0.42131112508270174,
+      "holdErrorMs": 6.779318753016295,
+      "overlaps": 0,
+      "maxCollisionMm": 0,
+      "motionPassed": true,
+      "replayPassed": true,
+      "accelerationFrames": 0,
+      "angularViolations": 0,
+      "invalidCoordinates": 0,
+      "peaks": {
+        "digit": {
+          "value": 75.9071044921875,
+          "part": 8,
+          "frame": 539
+        },
+        "palm": {
+          "value": 24.23000717163086,
+          "part": 15,
+          "frame": 335
+        },
+        "wrist": {
+          "value": 15.209944725036621,
+          "part": 16,
+          "frame": 342
+        }
+      },
+      "mismatches": [
+        {
+          "degree": 5,
+          "pitch": 66,
+          "reference": 4,
+          "planned": 1,
+          "played": 1
+        },
+        {
+          "degree": 4,
+          "pitch": 64,
+          "reference": 1,
+          "planned": 2,
+          "played": 2
+        },
+        {
+          "degree": 3,
+          "pitch": 63,
+          "reference": 2,
+          "planned": 3,
+          "played": 3
+        },
+        {
+          "degree": 2,
+          "pitch": 61,
+          "reference": 3,
+          "planned": 4,
+          "played": 4
+        },
+        {
+          "degree": 1,
+          "pitch": 59,
+          "reference": 4,
+          "planned": 5,
+          "played": 5
+        }
+      ]
+    }
+  ]
+}

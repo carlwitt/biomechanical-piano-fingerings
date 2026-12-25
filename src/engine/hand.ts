@@ -180,6 +180,7 @@ export class Rig {
       scale: this.scale,
       wrist: this.wrist,
       palm: this.palm,
+      axes: this.axes,
       q,
       chains: this.points.map((_, i) => this.chain(q, i)),
     }

@@ -22,21 +22,21 @@
     </div>
     <span class="divider"></span>
     <div class="picker">
-      <button id="pieces" data-menu="piece-menu" aria-expanded="false" aria-label="Choose MIDI piece">
+      <button id="pieces" data-menu="piece-menu" aria-expanded="false" aria-label="Choose piece">
         <i data-icon="FileMusic"></i><span id="piece-name">Étude in D minor</span><span id="demo">Demo</span><i data-icon="ChevronDown"></i>
       </button>
       <div id="piece-menu" class="menu" hidden>
         <div class="caption">Example passages</div>
         <div id="examples"></div>
-        <hr><button data-import><i data-icon="Upload"></i>Import MIDI…</button>
+        <hr><button data-import><i data-icon="Upload"></i>Import MIDI / XML…</button>
       </div>
     </div>
     <div class="header-end">
       <button class="icon" id="help" title="How to use Keyform" aria-label="Help"><i data-icon="CircleHelp"></i></button>
-      <button data-import class="button" aria-label="Import MIDI"><i data-icon="Upload"></i><span>Import MIDI</span></button>
+      <button data-import class="button" aria-label="Import MIDI / XML"><i data-icon="Upload"></i><span>Import MIDI / XML</span></button>
       <button id="export" class="button primary" disabled aria-label="Export MIDI"><i data-icon="Download"></i><span>Export MIDI</span></button>
     </div>
-    <input id="upload" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+    <input id="upload" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,audio/midi,audio/x-midi" hidden>
   </header>
   <main>
     <section id="stage" aria-label="3D simulation">
@@ -81,6 +81,7 @@
         </div>
         <div id="view-switch" role="group" aria-label="Timeline view">
           <button id="show-roll" aria-label="Piano roll" aria-pressed="true" title="Piano roll (S)"><i data-icon="Piano"></i><span>Piano roll</span></button>
+          <button id="show-sheet" aria-label="Sheet music" aria-pressed="false" title="Sheet music and fingering (N)"><i data-icon="FileMusic"></i><span>Sheet music</span></button>
           <button id="show-stress" aria-label="Hand stress" aria-pressed="false" title="Hand stress (S)"><i data-icon="Activity"></i><span>Hand stress</span></button>
         </div>
         <div class="space"></div>
@@ -92,6 +93,38 @@
         <button id="settings" title="Adjust hand size and optimization" aria-label="Model settings"><i data-icon="SlidersHorizontal"></i><span>Model settings</span></button>
       </div>
       <input id="position" type="range" min="0" max="1" value="0" step="0.001" aria-label="Seek through entire piece" hidden>
+      <section id="sheet" hidden tabindex="-1" aria-label="Sheet music and fingering">
+        <div class="sheet-tools">
+          <div class="note-nav">
+            <button id="note-prev" class="icon" title="Previous note" aria-label="Previous note"><i data-icon="ChevronLeft"></i></button>
+            <strong id="note-name"></strong><span id="entry-hand" aria-live="polite"></span>
+            <button id="note-next" class="icon" title="Next note" aria-label="Next note"><i data-icon="ChevronRight"></i></button>
+          </div>
+          <div id="hand-pins" role="group" aria-label="Pin hand only">Hand
+            <button id="pin-left" class="left" title="Pin left hand only (Shift+L)" aria-label="Pin left hand only">L</button>
+            <button id="pin-right" class="right" title="Pin right hand only (Shift+R)" aria-label="Pin right hand only">R</button>
+          </div>
+          <div id="fingers" role="group" aria-label="Assign hand and finger"></div>
+          <button id="pin-current" aria-pressed="false" title="Fix this finger or release the constraint"></button>
+          <button id="undo-finger" title="Undo last edit">Undo</button>
+          <button id="solve-free" class="button primary" title="Keep the pinned fingers and solve all remaining notes (Enter)">Solve free notes</button>
+          <button id="score-fingers" class="button" title="Test every finger currently shown">Score fingering</button>
+          <div class="space"></div>
+          <button id="auto-fingers" title="Clear all pins and restore the initial automatic fingering">Auto</button>
+          <button id="find-best" title="Search for alternative fingerings that respect every pin">Search</button>
+          <button id="restore-best" title="Load the best feasible fingering that respects every pin">Use best</button>
+          <button id="save-xml" title="Download MusicXML with current fingerings" aria-label="Export MusicXML"><i data-icon="Download"></i>MusicXML</button>
+        </div>
+        <div id="score-readout" role="status">
+          <label class="staff-toggle" id="sheet-staff-control" title="Upper staff → right hand · Lower staff → left hand. Switch to recompute.">
+            <input id="sheet-staff-lock" type="checkbox" checked>Staff lock
+          </label>
+          <span id="pin-count"></span>
+          <strong id="feasible"></strong><span id="comfort"></span><span id="best-score"></span>
+          <button id="sheet-pedal" hidden></button><span id="sheet-hint"></span>
+        </div>
+        <div id="paper"><div id="page"><div id="engraving"></div><div id="annotations"></div><div id="pedal-staff" hidden></div></div></div>
+      </section>
       <section id="stress" hidden aria-label="Hand stress">
         <div class="measure-head">
           <div class="part-field">
@@ -138,6 +171,8 @@
           <label><input type="radio" name="mode" value="right">Right only</label>
         </div>
       </fieldset>
+      <label class="staff-toggle setting"><input id="staff-lock" type="checkbox" checked aria-describedby="staff-help">Assign hands by staff</label>
+      <p id="staff-help">In both-hands mode the right hand plays the upper staff and the left hand plays the lower staff. Turn this off to let the solver redistribute notes or enter a different hand. MIDI uses the staves from the first fingering.</p>
       <label class="setting">MyoHand scale <output id="scale-label"></output>
         <input type="range" name="scale" id="scale" min="80" max="120" step="1" value="106" aria-describedby="scale-help">
       </label>
@@ -169,7 +204,7 @@
     <div id="alternative-tables" hidden>
       <div class="table-wrap">
         <table aria-label="Alternative replay comparison">
-          <thead><tr><th>Fingering</th><th>Matched</th><th>Extras</th><th>Overlap (mm)</th><th title="Peak / limit for digits, palm and wrist">Acceleration (m/s²): digit · palm · wrist</th><th>Onset error (ms)</th><th>Validation</th><th>Replay</th></tr></thead>
+          <thead><tr><th>Fingering</th><th>Matched</th><th>Extras</th><th>Overlap (mm)</th><th title="Peak / limit for digits, palm and wrist">Acceleration (m/s²) · digit, palm, wrist</th><th>Onset error (ms)</th><th>Validation</th><th>Ergonomics / 100</th><th>Replay</th></tr></thead>
           <tbody id="alternative-results"></tbody>
         </table>
       </div>
@@ -193,14 +228,15 @@
     <section class="motion-checks" aria-labelledby="check-title">
       <div class="check-heading"><strong id="check-title">Motion checks</strong><span id="check-status"></span></div>
       <div id="peaks"></div>
-      <p>Choose a peak to inspect it. Values show measured acceleration and the engineering limit in m/s². Checks cover joint ranges and sampled geometry at 360 Hz. Muscle forces are untested.</p>
+      <p>Choose a peak to inspect it. Acceleration is shown against engineering limits in m/s². Transfer scores recent directional effort out of 100. Checks cover joint ranges and sampled geometry at 360 Hz. Muscle forces are untested.</p>
       <p id="angular"></p>
     </section>
-    <p><span id="duplicates"></span>Each input note is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain. Select a row to inspect that strike.</p>
+    <button id="pedal-report" hidden></button>
+    <p><span id="duplicates"></span>Each key attack is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain. Select a row to inspect the strike or its Transfer value to follow the fingertip.</p>
     <label class="filter" hidden><input type="checkbox" id="differences"> <span></span></label>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Time</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th></tr></thead>
+        <thead><tr><th>Time</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
         <tbody id="report"></tbody>
       </table>
     </div>
@@ -209,14 +245,32 @@
       <button data-close class="button primary">Done</button>
     </div>
   </dialog>
+  <dialog id="pedal-dialog" aria-labelledby="pedal-title">
+    <div class="dialog-title"><h2 id="pedal-title">Sustain pedal</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
+    <strong id="pedal-total"></strong>
+    <p>Amber marks flag a press under 80 ms, a lift under 40 ms or successive presses less than 180 ms apart. A written change without a measured gap skips the lift check. These are soft timing references. The simulation preserves the supplied pedal times and does not model the foot.</p>
+    <p>Select a row to jump to the press. Timing severity runs from 0 to 100. Only the largest penalty per press counts toward the deduction.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Down</th><th>Up</th><th>Hold (ms)</th><th>Lift (ms)</th><th>Cycle (ms)</th><th>Severity</th><th>Timing</th></tr></thead>
+        <tbody id="pedal-rows"></tbody>
+      </table>
+    </div>
+    <div class="dialog-actions">
+      <button id="pedal-csv" class="button"><i data-icon="Table2"></i>Save pedal CSV</button>
+      <button data-close class="button primary">Done</button>
+    </div>
+  </dialog>
   <dialog id="measure-dialog">
     <div class="dialog-title"><h2>Reading hand stress</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
-    <p>Each map shows both hands from above. By default, the number above a map shows the greatest magnitude across both hands. The traces show each hand separately. Hover to preview a segment. Select it to follow it across all five timelines. Select it again to clear.</p>
+    <p>Each map shows both hands from above. By default, the number above a map shows the greatest magnitude across both hands. The traces show each hand separately. Hover to preview a segment. Select it to follow it across all six timelines. Select it again to clear.</p>
     <p>Select the playback clock and enter a time such as <b>0:16.55</b>. Choose <b>1 s</b> to zoom in around the playhead. Shift + ← or → moves one 360 Hz sample. The overlap arrows jump to the deepest contact in each continuous interval.</p>
     <h3>Stretch · 0–100</h3>
     <p>Estimates how far a finger straightens or spreads from its hover pose. The palm shows the greatest spread between neighboring first links.</p>
     <h3>Acceleration · m/s²</h3>
     <p>Magnitude at the far end of each segment in simulation time. A logarithmic scale shows small movements and sharp spikes together. The report checks fingers against 80, palms against 30 and wrists against 25 m/s². Color saturates at 80 m/s². It also checks angular acceleration from joint coordinates, in rad/s².</p>
+    <h3>Transfer · 0–100</h3>
+    <p>Shows effort from moving and braking in the last 120 ms. Acceleration across a joint’s bending plane counts more than motion within it. A high value at a strike can come from the approach. This experimental score has no pass or fail threshold.</p>
     <h3>Bend angle · degrees</h3>
     <p>Local joint flexion is positive. Extension is negative and violet. Zero is the model’s reference angle. The wrist shows its own flexion. The rigid palm reads 0°.</p>
     <h3>Rotation · 0–100</h3>
@@ -227,21 +281,28 @@
   </dialog>
   <dialog id="help-dialog">
     <div class="dialog-title"><h2>Using Keyform</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
-    <p>Drop a piano MIDI file here or choose a sample from the title menu. Processing stays in this browser.</p>
+    <p>Drop a piano MIDI or MusicXML file here or choose a sample from the title menu. Processing stays in this browser.</p>
     <h3>Inspect the performance</h3>
     <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
+    <h3>Edit a fingering</h3>
+    <p>Press N to open the score. Select a notehead or label and type 1–5 to pin that finger. Violet marks your selection. The letter beside the pitch shows the hand. Use the note arrows to step through a chord. Delete, Backspace or 0 releases a pin.</p>
+    <p>Staff lock assigns the upper staff to the right hand and the lower staff to the left. Turn it off to allow hand changes, then type L or R before a number or tap a hand and finger. Switching the lock recomputes the score and keeps your pins.</p>
+    <p>Use Hand L or R (Shift+L or Shift+R) to pin just the hand, even across a locked staff. Choose Solve free notes to pick the finger. A hollow dot marks a hand pin. Plain digits follow the staff. L and R prefixes mark exceptions.</p>
+    <p>Press Enter or choose Solve free notes to keep the pins and plan the rest. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the replay.</p>
+    <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort out of 100 includes stretch, rotation, acceleration and short bursts of directional transfer load. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
+    <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prefers the one that covers more of the longer voice before comparing comfort. The line under the score shows sustain. Select Pedal to inspect the timing deduction for short presses and quick changes.</p>
     <h3>Check hand stress</h3>
-    <p>Press S to switch between the piano roll and five hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
+    <p>Press S to switch between the piano roll and six hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
     <h3>Understand the result</h3>
     <p>Keyform solves wrist and finger motion using MyoHand joint geometry and measures key travel at 360 Hz. The roll, sound and exported MIDI come from key presses. Red outlines mark missed notes.</p>
     <p>The solver can anticipate grace notes, spread wide chords under the sustain pedal and release keys early. It can miss or add notes. Review the fingering report to inspect differences. MyoHand checks are kinematic. They cannot establish human playability.</p>
     <div class="shortcuts">
       <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> Step</span>
-      <span><kbd>L</kbd> Loop</span><span><kbd>M</kbd> Mute</span>
-      <span><kbd>R</kbd> Reset view</span><span><kbd>F</kbd> Expand</span>
+      <span><kbd>L</kbd> Loop / left hand in score</span><span><kbd>M</kbd> Mute</span>
+      <span><kbd>R</kbd> Reset view / right hand in score</span><span><kbd>F</kbd> Expand</span>
     </div>
   </dialog>
-  <div id="drop" hidden><i data-icon="FileMusic"></i>Drop a MIDI snippet to simulate</div>
+  <div id="drop" hidden><i data-icon="FileMusic"></i>Drop MIDI or MusicXML to simulate</div>
   <div id="message" hidden role="alert"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>

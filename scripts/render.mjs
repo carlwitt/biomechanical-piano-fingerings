@@ -6,13 +6,17 @@ import { mkdtemp, open, readFile, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { readMidi } from '../src/engine/midi.ts'
+import { readMusicXML } from '../src/engine/musicxml.ts'
 
-const [input, output, mode = 'both', view = 'roll'] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const lockStaffHands = !args.includes('--no-staff-lock')
+const [input, output, mode = 'both', view = 'roll'] = args.filter(arg => arg !== '--no-staff-lock')
 if (!input || !output?.endsWith('.mp4') || !['left', 'right', 'both'].includes(mode) || !['roll', 'stress'].includes(view)) {
-  console.error('Usage: npm run render -- input.mid output.mp4 [both|left|right] [roll|stress]')
+  console.error('Usage: npm run render -- input.mid|input.musicxml|input.mxl output.mp4 [both|left|right] [roll|stress] [--no-staff-lock]')
   process.exit(1)
 }
-const score = readMidi(await readFile(input), basename(input))
+const reader = /\.(musicxml|xml|mxl)$/i.test(input) ? readMusicXML : readMidi
+const score = reader(await readFile(input), basename(input))
 const bundle = await build({
   configFile: false, logLevel: 'error',
   build: { write: false, target: 'es2022', lib: { entry: 'src/capture.ts', formats: ['iife'], name: 'Keyform' } },
@@ -24,7 +28,8 @@ let encoder
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   await page.addScriptTag({ content: bundle[0].output.find(o => o.type === 'chunk').code })
-  const info = await page.evaluate(([score, mode, view]) => Keyform.prepare(score, mode, view === 'stress'), [score, mode, view])
+  const info = await page.evaluate(([score, mode, view, lock]) =>
+    Keyform.prepare(score, mode, view === 'stress', lock), [score, mode, view, lockStaffHands])
   const file = await open(audio, 'wx')
   try {
     for (let i = 0; i < info.samples; i += 65536) {

@@ -1,7 +1,8 @@
-import { keyFor } from './keyboard.ts'
+import { keyFor, ON, strokeTime } from './keyboard.ts'
+import { clearanceTime, transferCost } from './transfer.ts'
 import { neutralX, postureCost, pressTarget, solveDigit } from './reach.ts'
-import { clamp, sides, sign } from './types.ts'
-import type { Point, Fingering, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
+import { clamp, pitchName, handOnly, requiredHand, sides, sign } from './types.ts'
+import type { Point, Choice, PinMap, Fingering, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
 
 export interface Anchor extends Wrist { time: number }
 export interface Plan {
@@ -17,17 +18,20 @@ interface Placement {
   target?: Point // locked for an already sounding note
 }
 type State = {
+  time: number
   cost: number
+  transfer: number
   travel: number
   wrists: Partial<Record<Side, Anchor>>
   held: Fingering[]
   added: Fingering[]
+  contacts: (Fingering | undefined)[]
   releases?: { id: number; end: number }[]
   previous?: State
   signature?: string
 }
 type Proposal = { anchor: Anchor; cost: number; travel: number; additions: Fingering[] }
-const slotFor = (n: Fingering) => n.side === 'left' ? 5 - n.finger : 4 + n.finger
+const slotFor = (n: Pick<Fingering,'side'|'finger'>) => n.side === 'left' ? 5 - n.finger : 4 + n.finger
 
 // Choose a small set of possible wrist positions, then actually solve
 // the joints at each one. Commit the pad locations for the entire hold.
@@ -66,7 +70,11 @@ function fitHand(placements: Placement[], side: Side, previous: Anchor | undefin
   function evaluate(x: number, z: number) {
     const anchor = { x, z, time }
     const travel = previous ? Math.hypot(previous.x - x, previous.z - z) : 0
-    let cost = preference + .001 * (z - depth) ** 2
+    // Penalize quick wrist jumps more strongly than the same change
+    // of position across a rest. Actual accelerations are checked in replay.
+    const available = previous ? Math.min(time - previous.time, 1.4) : 1.4
+    const transition = travel ** 2 / (28 + 56 * available) ** 2
+    let cost = preference + transition + .001 * (z - depth) ** 2
     const additions: Fingering[] = []
     for (const { finger, note, target } of placements) {
       const k = keyFor(note.pitch)!
@@ -118,36 +126,142 @@ function combinations(slots: number[], count: number) {
   return result
 }
 
+type Review = (proposal: Plan, reference: Plan, first: number, last: number) => boolean
+class NoPath extends Error {}
+
+// A key that releases at an onset still occupies space during the next
+// downstroke. Price the time the hand would have to release it early.
+function releaseCost(from: Fingering, incoming: Fingering[]) {
+  let lost = 0
+  for (const to of incoming) {
+    if (from.side !== to.side) continue
+    const lead = clearanceTime(from, to)
+    if (lead) lost = Math.max(lost, from.end - (to.start - ON * strokeTime(to.velocity) - lead))
+  }
+  return Math.min(80, lost * 500)
+}
+
 // Beam search over the onset groups. Slots are ordered from left little
 // finger through right little finger. Held fingers stay on their own keys.
-export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = []): Plan {
-  return searchPlans(notes, settings, pedal, 14, false)[0]
+export function plan(notes: Source[], settings: Settings, pedal: PedalSpan[] = [], review?: Review,
+  pins?: PinMap, unisons?: Record<number, number>): Plan {
+  let path: State[]
+  try {
+    path = searchPlans(notes, settings, pedal, 14, false, pins, true, unisons)[0]
+  } catch (e) {
+    // Either beam can prune all continuations of a later pin.
+    if (!(e instanceof NoPath) || !review) throw e
+    return reconstruct(searchPlans(notes, settings, pedal, 14, false, pins, false)[0])
+  }
+  const proposal = reconstruct(path)
+  if (!review || notes.every(n => pins?.[n.id]?.finger)) return proposal
+
+  // The cheap reach estimate can simply move a burst to a different
+  // finger. Replay the changed passages against the original beam.
+  let prior: State[]
+  try {
+    prior = searchPlans(notes, settings, pedal, 14, false, pins, false)[0]
+  } catch (e) {
+    if (!(e instanceof NoPath)) throw e
+    return proposal
+  }
+  const reference = reconstruct(prior)
+  if (proposal.assignments.length !== reference.assignments.length)
+    return proposal.assignments.length > reference.assignments.length ? proposal : reference
+  if (proposal.assignments.length !== notes.length) return proposal
+
+  const blocks: { begin: number; end: number }[] = []
+  const key = (s: State) => JSON.stringify([s.wrists, s.held, s.releases])
+  for (let i = 0; i < path.length; i++) {
+    if (key(path[i]) === key(prior[i])) continue
+    const last = blocks.at(-1)
+    // Keep nearby changes, and all changes to the same hold, together.
+    if (!last || (last.end < i && path[i].time - path[last.end - 1].time > 1.2))
+      blocks.push({ begin: i, end: i + 1 })
+    else last.end = i + 1
+  }
+  for (const { begin, end } of blocks) {
+    if (!review(proposal, reference, path[begin].time, path[end - 1].time))
+      for (let i = begin; i < end; i++) path[i] = prior[i]
+  }
+  return blocks.length ? reconstruct(path) : proposal
 }
 
-export function alternativePlans(notes: Source[], settings: Settings, pedal: PedalSpan[] = [], beamWidth = 28): Plan[] {
+export function alternativePlans(notes: Source[], settings: Settings, pedal: PedalSpan[] = [], beamWidth = 28,
+  pins?: PinMap, unisons?: Record<number, number>): Plan[] {
   if (!Number.isSafeInteger(beamWidth) || beamWidth < 1)
     throw Error('Search width must be a positive whole number.')
-  return searchPlans(notes, settings, pedal, beamWidth, true)
+  return searchPlans(notes, settings, pedal, beamWidth, true, pins, true, unisons).map(reconstruct)
 }
 
-function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], beamWidth: number, distinct: boolean): Plan[] {
+export function pinnedPlan(notes: Source[], settings: Settings, pedal: PedalSpan[], pins: PinMap) {
+  return plan(notes, settings, pedal, undefined, pins)
+}
+
+function validatePins(notes: Source[], settings: Settings, pins: PinMap) {
+  for (const n of notes) {
+    const f = pins[n.id]
+    if (!f) continue
+    if (!['left','right'].includes(f.side) || (f.finger !== undefined && (!Number.isInteger(f.finger) || f.finger < 1 || f.finger > 5)))
+      throw Error('Use a hand and a finger between 1 and 5.')
+    if (settings.mode !== 'both' && f.side !== settings.mode)
+      throw Error('This fingering uses a hand excluded by Model settings.')
+    const side = requiredHand(n, settings)
+    if (side && side !== f.side)
+      throw Error(pitchName(n.pitch) + ' at ' + n.start.toFixed(3) + ' s requires the ' + side +
+        ' hand. Unpin the note or turn off the staff lock.')
+    if (!keyFor(n.pitch)) throw Error('A pinned note falls outside the 88 keys.')
+  }
+}
+
+function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], beamWidth: number, distinct: boolean,
+  pins?: PinMap, predict = true, unisons?: Record<number, number>): State[][] {
+  if (pins) {
+    // Hand pins can cross a staff without unlocking any other notes.
+    notes = notes.map(n => {
+      const handPin = handOnly(pins[n.id])
+      return handPin ? { ...n, handPin } : n
+    })
+    validatePins(notes, settings, pins)
+  }
   const groups: Source[][] = []
   for (const n of notes) {
     if (!keyFor(n.pitch)) continue
     const group = groups.at(-1)
-    if (!group || n.start - group[0].start > .012) groups.push([n])
+    // A real reattack cannot be part of a chord on that same key.
+    if (!group || n.start - group[0].start > .012 ||
+      group.some(m => m.pitch === n.pitch && m.start !== n.start)) groups.push([n])
     else group.push(n)
   }
   const slots = Array.from({ length: 10 }, (_, i) => i)
     .filter(i => settings.mode === 'both' || (i < 5 ? 'left' : 'right') === settings.mode)
-  let beam: State[] = [{ cost: 0, travel: 0, wrists: {}, held: [], added: [] }]
+  let beam: State[] = [{ time: 0, cost: 0, transfer: 0, travel: 0, wrists: {}, held: [], added: [], contacts: [] }]
+  // Keep more approach paths available where one key must cover more
+  // than one voice. The ordinary beam remains the replay reference.
+  const shared = unisons ? notes.filter(n => unisons[n.id]) : []
+  // With the hands fixed, a shared voice cannot be handed across the
+  // keyboard. Include the other tones of that chord in the release check.
+  const lock = settings.mode === 'both' && settings.lockStaffHands !== false
+  const sharedChords = lock && shared.length
+    ? new Set(groups.filter(g => g.some(n => unisons![n.id])).flatMap(g => g.map(n => n.id))) : undefined
+  let at = 0
   for (const group of groups) {
     const time = group[0].start
+    while (at < shared.length && shared[at].end + .35 < time) at++
+    const width = !distinct && at < shared.length && shared[at].start - time <= 1 ? Math.max(96, beamWidth) : beamWidth
+    const byStaff = settings.mode === 'both' && group.every(n => requiredHand(n, settings))
     const next: State[] = []
+    if (pins) {
+      const voices = group.flatMap(n => pins[n.id]?.finger ? [slotFor(pins[n.id] as Choice)] : [])
+      if (new Set(voices).size !== voices.length)
+        throw Error('Two notes need the same finger at ' + time.toFixed(3) + ' s.')
+    }
     const incoming = [...new Map(group.map(n => [n.pitch, n])).values()]
       .sort((a, b) => b.velocity - a.velocity)
     const damper = pedal.find(p => p.start < time - .05 && p.end >= time)
     for (const previous of beam) {
+      const ending = sharedChords && previous.held.filter(n => sharedChords.has(n.id) &&
+        n.end <= time + .010 && n.end > time - .12 && (!damper || n.end > damper.end))
       const ringing = previous.held.filter(n => n.end > time + .010 && !incoming.some(m => m.pitch === n.pitch))
       // If the pedal will sustain these notes to their intended ends,
       // also evaluate releasing them to free the wrist for the next attack.
@@ -178,15 +292,25 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
         let count = Math.min(available.length, incoming.length)
         const originalSize = next.length
         // If every ordering is blocked by holds, defer the quietest attack.
-        while (next.length === originalSize && count >= 0) {
-          const batch = incoming.slice(0, count).sort((a, b) => a.pitch - b.pitch)
+        while (next.length === originalSize && count >= (pins ? group.length : 0)) {
+          // Keep finger order within each hand. A lower-staff note may
+          // be pitched above an upper-staff note in a crossing passage.
+          const batch = incoming.slice(0, count).sort((a, b) =>
+            (byStaff ? Number(requiredHand(a, settings) === 'right') - Number(requiredHand(b, settings) === 'right') : 0) || a.pitch - b.pitch)
           for (const choice of combinations(available, count)) {
-            if (choice.some((s, i) => held.some(h => (h.pitch - batch[i].pitch) * (slotFor(h) - s) < 0))) continue
+            if (pins && choice.some((slot,i) => pins[batch[i].id]?.finger && slotFor(pins[batch[i].id] as Choice) !== slot)) continue
+            if (choice.some((slot, i) => {
+              const hand = requiredHand(batch[i], settings)
+              return hand && hand !== (slot < 5 ? 'left' : 'right')
+            })) continue
+            if (choice.some((s, i) => held.some(h =>
+              !(byStaff && h.side !== requiredHand(batch[i], settings)) &&
+              (h.pitch - batch[i].pitch) * (slotFor(h) - s) < 0))) continue
             const wrists = { ...previous.wrists }
             // Dropping an attack should cost more than releasing five
             // notes early (up to 30 each) plus moving to the new key.
             let cost = previous.cost + 200 * (incoming.length - count) + releases.reduce((sum, r) => sum + r.penalty, 0)
-            let travel = previous.travel
+            let travel = previous.travel, transfer = 0
             const added: Fingering[] = []
             for (const side of sides) {
               const hand = choice.map((s, i) => ({ slot: s, note: batch[i] }))
@@ -208,6 +332,8 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
               cost += proposal.cost
               travel += proposal.travel
               for (const n of proposal.additions) {
+                const from = previous.contacts[slotFor(n)]
+                if (predict && from) transfer += transferCost(from, n)
                 // Give a finger room to lift, especially on legato passages.
                 const repeat = previous.added.find(h => h.side === n.side && h.finger === n.finger)
                 if (repeat && repeat.pitch !== n.pitch) {
@@ -224,6 +350,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
                 added.push(n)
               }
             }
+            if (ending) for (const from of ending) cost += releaseCost(from, added)
             // For a connected melodic line a reversal of finger order
             // generally requires passing the thumb under the other fingers.
             // Reaching across with two long fingers incurs a larger cost.
@@ -262,12 +389,16 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
             }
             const signature = distinct ? (previous.signature ?? '') + ';' +
               added.map(n => n.id + ':' + slotFor(n)).join(',') : undefined
-            next.push({ wrists, cost, travel, held: [...held, ...added], added, previous, releases, signature })
+            const contacts = previous.contacts.slice()
+            for (const n of added) contacts[slotFor(n)] = n
+            next.push({ time, wrists, cost: cost + transfer, transfer, travel, held: [...held, ...added],
+              added, previous, releases, signature, contacts })
           }
           count--
         }
       }
     }
+    if (!next.length) throw new NoPath('No compatible finger order or release at ' + time.toFixed(3) + ' s.')
     next.sort((a, b) => a.cost - b.cost)
     beam = []
     const seen = new Set<string>()
@@ -277,26 +408,41 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
       if (!seen.has(signature)) {
         seen.add(signature)
         beam.push(state)
-        if (beam.length === beamWidth) break
+        if (beam.length === width) break
       }
     }
   }
-  return (distinct ? beam : beam.slice(0, 1)).map(reconstruct)
+  return (distinct ? beam : beam.slice(0, 1)).map(best => {
+    const path: State[] = []
+    for (let state: State | undefined = best; state?.previous; state = state.previous) path.push(state)
+    return path.reverse()
+  })
 }
 
-function reconstruct(best: State): Plan {
+function reconstruct(path: State[]): Plan {
   const anchors: Record<Side, Anchor[]> = { left: [], right: [] }
   const assignments: Fingering[] = []
   const ends = new Map<number, number>()
-  for (let state: State | undefined = best; state?.previous; state = state.previous) {
+  let effort = 0, travel = 0
+  for (let i = path.length - 1; i >= 0; i--) {
+    const state = path[i], prev = state.previous!
+    effort += state.cost - prev.cost - state.transfer
+    travel += state.travel - prev.travel
     for (const n of state.releases ?? []) ends.set(n.id, n.end)
     for (const n of state.added) assignments.push({ ...n, end: ends.get(n.id) ?? n.end })
     for (const side of sides) {
       const anchor = state.wrists[side]
-      if (anchor && anchor !== state.previous.wrists[side]) anchors[side].push(anchor)
+      if (anchor && anchor !== prev.wrists[side]) anchors[side].push(anchor)
     }
   }
   for (const side of sides) anchors[side].reverse()
-  return { assignments: assignments.sort((a, b) => a.start - b.start || a.pitch - b.pitch), anchors,
-    travel: best.travel, effort: best.cost }
+  assignments.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  // Reprice the selected reaches across any joins between the two paths.
+  const contacts: Fingering[] = []
+  for (const n of assignments) {
+    const slot = slotFor(n), from = contacts[slot]
+    if (from) effort += transferCost(from, n)
+    contacts[slot] = n
+  }
+  return { assignments, anchors, travel, effort }
 }

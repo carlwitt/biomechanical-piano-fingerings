@@ -23,15 +23,32 @@ export function readMidi(bytes: Uint8Array, name: string): Score {
   }).sort((a, b) => a.ticks - b.ticks)
   const notes: Note[] = []
   const pedal: PedalSpan[] = []
+  const tempos: NonNullable<Score['tempos']> = [{ time: 0, quarter: 0, bpm: 120 }]
+  const keys: NonNullable<Score['keys']> = []
+  let meter: Score['meter']
+  const meters: NonNullable<Score['meters']> = []
   let down: number | undefined
   const open = new Map<number, Note[]>()
   let seconds = 0, lastTick = 0, tempo = 500000, bpm = 120
   for (const { ticks, index, event } of events) {
     seconds += (ticks - lastTick) * tempo / (header.ticksPerBeat * 1e6)
     lastTick = ticks
+    if (event.type === 'keySignature' && Math.abs(event.key) <= 7) {
+      const quarter = ticks / header.ticksPerBeat
+      if (keys.at(-1)?.quarter === quarter) keys.pop()
+      keys.push({ quarter, fifths: event.key, minor: event.scale === 1 })
+    }
+    if (event.type === 'timeSignature') {
+      meter ??= [event.numerator, event.denominator]
+      const quarter = ticks / header.ticksPerBeat
+      if (meters.at(-1)?.quarter === quarter) meters.pop()
+      meters.push({quarter, beats: event.numerator, unit: event.denominator})
+    }
     if (event.type === 'setTempo') {
       if (!event.microsecondsPerBeat) throw Error('Invalid tempo in this file.')
       tempo = event.microsecondsPerBeat
+      if (tempos.at(-1)?.time === seconds) tempos.pop()
+      tempos.push({ time: seconds, quarter: ticks / header.ticksPerBeat, bpm: 60e6 / tempo })
       if (!notes.length) bpm = Math.round(60e6 / tempo)
     }
     // A single damper pedal serves the whole instrument. Interpret
@@ -65,7 +82,7 @@ export function readMidi(bytes: Uint8Array, name: string): Score {
   const audible = new Set(notes.filter(n => n.end > n.start).map(keyOf))
   const clean = notes.filter(n => n.end > n.start || !audible.has(keyOf(n)))
   for (const n of clean) if (n.end === n.start) n.end += .001
-  return { ...scoreFromNotes(name, bpm, clean), pedal, duplicates: notes.length - clean.length }
+  return { ...scoreFromNotes(name, bpm, clean), tempos, meter, meters, keys, pedal, duplicates: notes.length - clean.length }
 }
 
 // A constant 120 BPM with 960 ticks/beat encodes the measured wall-clock

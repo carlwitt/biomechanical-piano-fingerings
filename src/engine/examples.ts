@@ -22,7 +22,7 @@ function study() {
     melody.forEach((p, i) => add(p, bar * 8 + i, .88, [88, 75, 80, 82, 86, 74, 70, 64][i]))
   })
   for (const p of [50, 57, 65, 69, 74]) add(p, 56, 7.4, 70)
-  return scoreFromNotes('Étude in D minor', bpm, notes)
+  return { ...scoreFromNotes('Étude in D minor', bpm, notes), keys: [{ quarter: 0, fifths: -1, minor: true }] }
 }
 
 function scaleDemo() {

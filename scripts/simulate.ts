@@ -1,35 +1,73 @@
 import { readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { basename, extname, resolve } from 'node:path'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
-import { asCsv } from '../src/engine/report.ts'
+import { readMusicXML, markedXML, notationFor } from '../src/engine/musicxml.ts'
+import { assess, simulateFingering, choicesOf, importedFingers } from '../src/engine/ergonomics.ts'
+import { asCsv, peakTransfer, pedalCsv } from '../src/engine/report.ts'
+import { pedalReference } from '../src/engine/pedal.ts'
+import { TRANSFER_REFERENCE, TRANSFER_WINDOW } from '../src/engine/transfer.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
 import { defaults } from '../src/engine/types.ts'
 
 async function run() {
-  const [file, output, mode = 'both'] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const lockStaffHands = !args.includes('--no-staff-lock')
+  const [file, output, mode = 'both'] = args.filter(arg => arg !== '--no-staff-lock')
   if (!file || !['left', 'right', 'both'].includes(mode)) {
-    throw Error('Usage: npm run simulate -- input.mid [output.mid] [both|left|right]')
+    throw Error('Usage: npm run simulate -- input.mid|input.musicxml|input.mxl [output.mid] [both|left|right] [--no-staff-lock]')
   }
-  const dest = output ?? file.replace(/\.midi?$/i, '') + '.simulated.mid'
+  const xml = /\.(musicxml|xml|mxl)$/i.test(file)
+  const base = file.replace(/\.(midi?|musicxml|mxl|xml)$/i, '')
+  const sibling = xml && (existsSync(base + '.score.simulated.html') || ['.mid', '.midi'].some(ext => existsSync(base + ext)))
+  const dest = output ?? base + (sibling ? '.score' : '') + '.simulated.mid'
   if (!/^\.midi?$/i.test(extname(dest))) throw Error('The output must end in .mid or .midi')
   if (resolve(file) === resolve(dest)) throw Error('Choose a different output file.')
   const csv = dest.replace(/\.midi?$/i, '.csv')
   const input = await readFile(file)
-  const score = readMidi(input, basename(file))
-  const result = simulate(score, { ...defaults, mode: mode as typeof defaults.mode })
+  const score = (xml ? readMusicXML : readMidi)(input, basename(file))
+  const settings = { ...defaults, mode: mode as typeof defaults.mode, lockStaffHands }
+  const automatic = simulate(score, settings)
+  const pins = importedFingers(score, settings)
+  const result = Object.keys(pins).length ? simulateFingering(score, settings, pins, automatic) : automatic
+  const evaluation = assess(result)
+  const reference = assess(automatic)
+  console.log(evaluation.possible ? 'Possible · ergonomics ' + evaluation.comfort + '/100' :
+    'Impossible in model · ' + evaluation.reason)
+  console.log(reference.possible ? 'Automatic fingering ' + reference.comfort + '/100' : 'Automatic fingering failed')
   const { quality, measures, viability } = result
   const report = dest.replace(/\.midi?$/i, '.checks.json')
   const peaks = Object.fromEntries(Object.entries(viability.peaks).map(([name, p]) =>
     [name, { ...p, seconds: p.frame / HZ }]))
   const { pairs, extra, ...errors } = quality
+  const transfer = peakTransfer(result)
   await writeFile(report, JSON.stringify({
     piece: score.name, settings: result.settings, samplesPerSecond: HZ,
+    evaluation, automatic: reference,
+    unisons: score.unisons ?? {},
+    pedal: { referenceSeconds: pedalReference, ...result.pedaling },
+    transfer: { windowSeconds: TRANSFER_WINDOW, referenceMps2: TRANSFER_REFERENCE,
+      peak: { ...transfer, seconds: transfer.frame / HZ } },
     handModel: 'MyoSim 0.2.5 / MyoHand (kinematics)',
     motion: { ...viability, peaks, overlaps: measures.overlaps },
     midi: { ...errors, inputs: score.notes.length, extra, missed: score.notes.filter((_,i)=>!pairs[i]) },
   }, null, 2) + '\n')
   await writeFile(dest, writeMidi(result.strikes, score.pedal))
   await writeFile(csv, asCsv(result))
+  if (result.pedaling.events.length) {
+    const pedalPath = dest.replace(/\.midi?$/i, '.pedal.csv')
+    await writeFile(pedalPath, pedalCsv(result))
+    console.log(result.pedaling.events.length + ' pedal presses · ' + result.pedaling.flagged +
+      ' flagged · ' + result.pedaling.penalty.toFixed(1) + ' points deducted')
+    console.log(pedalPath)
+  }
+  if (score.unisons) console.log('Shared attacks across voices · ' + Object.keys(score.unisons).length)
+  const notated = dest.replace(/\.midi?$/i, '.musicxml')
+  if (resolve(notated) !== resolve(file)) {
+    const fingers = choicesOf(result)
+    await writeFile(notated, markedXML(notationFor(score, fingers), fingers, false, score.notation?.pins ?? {}))
+    console.log(notated)
+  }
   if (score.duplicates) console.log('Skipped ' + score.duplicates + ' duplicate zero-length note events')
   console.log(quality.matched + '/' + score.notes.length + ' attacks matched, ' + quality.extra.length + ' extra')
   if (quality.matched) console.log('Mean absolute errors in ms — onset ' +
@@ -41,8 +79,8 @@ async function run() {
   const template = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8').catch(() => null)
   if (template) {
     const html = dest.replace(/\.midi?$/i, '.html')
-    const tag = '<meta name="keyform-midi" data-title="' + encodeURIComponent(score.name) +
-      '" data-mode="' + mode + '" content="' + input.toString('base64') + '">'
+    const tag = '<meta name="keyform-midi" data-format="' + (xml ? 'xml' : 'midi') + '" data-title="' + encodeURIComponent(score.name) +
+      '" data-mode="' + mode + '" data-staff-lock="' + lockStaffHands + '" content="' + input.toString('base64') + '">'
     await writeFile(html, template.replace('</head>', tag + '</head>'))
     console.log(html)
   }

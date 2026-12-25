@@ -1,6 +1,7 @@
 import { DOF, neutral, Rig, padRadius, limits, rad } from './hand.ts'
 import type { Chain, NativeLink } from './hand.ts'
-import { keyFor, ON, strokeTime, travelAt } from './keyboard.ts'
+import { keyFor, ON, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
+import { clearanceTime, MIN_HOLD } from './transfer.ts'
 import type { Pad, Key } from './keyboard.ts'
 import { clamp, mix, smooth, sign } from './types.ts'
 import type { Point, Side, Wrist, Fingering, PedalSpan } from './types.ts'
@@ -15,6 +16,7 @@ export interface Gesture {
   key: Key
   release: number
   deep?: boolean
+  contactZ?: number
 }
 export const HZ = 360
 export const RATE = 60
@@ -35,6 +37,7 @@ export interface HandPose {
   chains: Chain[]
   q?: Float64Array
   palm?: Float64Array
+  axes?: Point[]
   native?: NativeLink[]
 }
 
@@ -55,24 +58,35 @@ export function motionFor(
     nextTouches.set(n.pitch, n.start - ON * strokeTime(n.velocity))
   }
   const tracks: Gesture[][] = Array.from({ length: 5 }, () => [])
+  let oppositeThumb: Fingering | undefined
   for (const n of plan.assignments) {
-    if (n.side !== side) continue
+    if (n.side !== side) {
+      if (n.finger === 1) oppositeThumb = n
+      continue
+    }
     const key = keyFor(n.pitch)!,
       stroke = strokeTime(n.velocity),
       contact = n.start - ON * stroke
     const track = tracks[n.finger - 1],
       prev = track.at(-1)
-    if (prev) {
-      const dist = Math.abs(key.x - prev.key.x)
-      const gap = dist < 1 ? 0.012 : Math.max(0.092, Math.sqrt(dist * 0.00013))
-      prev.lift = Math.min(prev.lift, contact - gap)
-    }
+    if (prev) prev.lift = Math.min(prev.lift, contact - clearanceTime(prev.note, n))
     const lift = Math.min(maxLifts.get(n.id) ?? Infinity, n.end + 0.012)
+    // When the two thumbs cross on neighboring naturals, place the
+    // incoming pad closer to the fallboard. The outgoing thumb can then
+    // release at the front of its key without displacing the other hand.
+    let contactZ: number | undefined
+    if (n.finger === 1 && !key.black && oppositeThumb && oppositeThumb.end >= contact) {
+      const other = keyFor(oppositeThumb.pitch)!
+      const crossing = (other.x - key.x) * sign(side)
+      if (!other.black && crossing > 0 && crossing <= WIDTH)
+        contactZ = SHARP_FRONT + 2 * padRadius(n.finger, scale)
+    }
     track.push({
       note: n,
       key,
       stroke,
       contact,
+      contactZ,
       lift,
       surface: key.top + padRadius(n.finger, scale),
       release: 0.04,
@@ -80,7 +94,7 @@ export function motionFor(
   }
   for (const track of tracks)
     for (const g of track) {
-      g.lift = Math.max(g.lift, g.note.start + 0.036)
+      g.lift = Math.max(g.lift, g.note.start + MIN_HOLD)
       g.release = Math.min(0.04, Math.max(0.018, (g.lift - g.note.start - 0.4 * g.stroke) / 1.1))
     }
   // A wrist must be free to leave the last chord before a leap.
@@ -104,11 +118,8 @@ export function motionFor(
         if (i === j) continue
         const next = tracks[j][upperBound(tracks[j], a.note.start + 0.012, (b) => b.note.start)]
         if (!next || next.contact > a.lift + 0.125) continue
-        const gap = (next.key.x - a.key.x) * sign(side) * Math.sign(j - i)
-        // Allow enough time to uncross, or move past a previous neighbor.
-        const limit = Math.min(i, j) === 0 ? 78 + 19 * Math.abs(i - j) : 23 + 18 * Math.abs(i - j)
-        if (gap > limit + 5 || (gap < 0 && (Math.min(i, j) > 0 || gap < -10))) {
-          const lead = clamp(gap < 0 ? 0.052 + 0.00044 * Math.abs(gap) : 0.00043 * gap, 0.022, 0.12)
+        const lead = clearanceTime(a.note, next.note)
+        if (lead) {
           a.lift = Math.max(a.note.start + 0.044, Math.min(a.lift, next.contact - lead))
         }
       }
@@ -143,22 +154,21 @@ export function motionFor(
     a.release = 0.02
     b.contact += 0.048
   }
-  for (let i = 1; i < 5; i++)
+  // With the thumb and little finger on black keys an octave apart,
+  // the middle fingers can reach a natural through its wide tail.
+  for (let i = 1; i < 4; i++)
     for (const g of tracks[i]) {
-      if (g.key.black) continue
-      for (let j = 0; j < 5; j++) {
-        if (j > 0 && j <= i) continue
-        const track = tracks[j]
-        for (let k = Math.max(0, upperBound(track, g.contact, (b) => b.contact) - 1); k < track.length; k++) {
-          const a = track[k]
-          if (a.contact >= g.lift) break
-          if (
-            a.key.black &&
-            Math.min(a.lift, g.lift) - Math.max(a.contact, g.contact) > (j === 0 ? 0.02 : 0.04)
-          )
-            g.deep = true
-        }
-      }
+      if (g.key.black || g.key.tailRight - g.key.tailLeft < 12.5) continue
+      const a = closest(tracks[0], g.note.start),
+        b = closest(tracks[4], g.note.start)
+      if (
+        a?.key.black &&
+        b?.key.black &&
+        Math.abs(a.key.x - b.key.x) > 145 &&
+        Math.abs(g.note.start - a.note.start) < 0.012 &&
+        Math.abs(g.note.start - b.note.start) < 0.012
+      )
+        g.deep = true
     }
   return { side, scale, anchors, tracks, controls: [] }
 }

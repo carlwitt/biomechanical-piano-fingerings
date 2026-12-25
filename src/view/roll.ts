@@ -1,3 +1,4 @@
+import { musicalGrid, type Tick } from '../engine/grid.ts'
 import { colors } from './models.ts'
 import { clamp, pitchName } from '../engine/types.ts'
 import type { Note, Strike } from '../engine/types.ts'
@@ -17,6 +18,7 @@ export type Painter = (plot: Plot) => void
 export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (start: boolean) => void) {
   let paint: Painter | undefined
   let detail = false
+  let ticks: Tick[] = []
   const canvas = el.querySelector('canvas')!
   const cursor = el.querySelector<HTMLElement>('#cursor')!
   const c = canvas.getContext('2d')!
@@ -25,14 +27,16 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
   const px = (seconds: number) => left + length * (seconds - start) / span
   function redraw() {
     if (!result) return
-    const width = canvas.clientWidth, height = canvas.clientHeight
-    if (!width || !height) return
+    const width = canvas.clientWidth, fullHeight = canvas.clientHeight
+    if (!width || !fullHeight) return
+    const pedals = result.pedaling.events
+    const height = fullHeight - (pedals.length ? 20 : 0)
     const ratio = window.devicePixelRatio || 1
     canvas.width = width * ratio
-    canvas.height = height * ratio
+    canvas.height = fullHeight * ratio
     c.scale(ratio, ratio)
     c.fillStyle = '#16191f'
-    c.fillRect(0, 0, width, height)
+    c.fillRect(0, 0, width, fullHeight)
     const ruler = 25
     left = paint ? (width < 640 ? 89 : 147) : (width < 600 ? 31 : 44)
     length = width - left - 12
@@ -66,6 +70,29 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
         c.fillText(pitchName(p), left / 2, y(p))
       }
     }
+    if (paint) {
+      const visible = ticks.filter(k => k.time >= start-1e-6 && k.time <= start+span+1e-6)
+      const labels: number[] = []
+      for (const k of visible) {
+        const x = px(k.time)
+        if (k.count === 1) {
+          c.fillStyle = '#737f95'
+          c.fillRect(Math.floor(x), ruler-6, 2, height-ruler+6)
+        } else line(x,ruler-3,x,height,k.accent ? '#485163' : '#2c323d')
+      }
+      // Reserve space for bar numbers before filling in eighths or beats.
+      for (const k of visible.sort((a,b) => Number(b.count===1)-Number(a.count===1) || Number(b.accent)-Number(a.accent))) {
+        if (!k.bar) continue
+        const x = px(k.time)
+        const label = k.bar + '.' + k.count
+        const w = c.measureText(label).width / 2 + 3
+        if (x + w > width || labels.some(p => Math.abs(x-p) < 2*w+5)) continue
+        c.fillStyle = k.count===1 ? '#ffffff' : k.accent ? '#c2cce1' : '#959fb2'
+        c.font = k.count===1 ? 'bold 11px Inter, sans-serif' : '10px Inter, sans-serif'
+        c.fillText(label,x,ruler/2)
+        labels.push(x)
+      }
+    } else {
     const step = [0.1, .2, .5, 1, 2, 5, 10, 15, 30].find(s => length * s / span >= 58) ?? 60
     const first = Math.ceil(start * 4 / step)
     for (let i = first; i * step / 4 <= start + span + 1e-6; i++) {
@@ -79,8 +106,34 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
         c.fillText(label, x, ruler / 2)
       }
     }
+    }
     line(0, ruler, width, ruler, '#30343e')
     line(left, ruler, left, height, '#343944')
+    if (pedals.length) {
+      c.save()
+      line(0, height, width, height, '#343944')
+      c.fillStyle = '#c9d2dd'
+      c.font = 'italic bold 13px Georgia, serif'
+      c.fillText('Ped.', left / 2, height + 10)
+      c.beginPath()
+      c.rect(left - 2, height, length + 4, 20)
+      c.clip()
+      for (const p of pedals) {
+        if (p.end < start || p.start > start + span) continue
+        const x = px(p.start), end = px(p.end), y = height + 14
+        const ink = p.short ? '#ffa66d' : '#b5c3d6'
+        line(x, y - 8, x, y, ink)
+        line(x, y, end, y, ink)
+        line(end, y, end, y - 8, ink)
+        if (p.severity) {
+          c.fillStyle = '#ffa66d'
+          c.beginPath()
+          c.arc(x, y - 9, 2.5, 0, 2 * Math.PI)
+          c.fill()
+        }
+      }
+      c.restore()
+    }
     if (paint) {
       paint({ c, result, width, height, ruler, left, length, start, span })
       move(t)
@@ -88,7 +141,7 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
     }
     c.save()
     c.beginPath()
-    c.rect(left, ruler, length, height)
+    c.rect(left, ruler, length, height - ruler)
     c.clip()
     const barHeight = clamp(row * 1.65, 5, 12)
     function bar(n: Note, hit?: Strike, extra = false) {
@@ -126,7 +179,8 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
     }
     cursor.style.transform = 'translateX(' + px(t) + 'px)'
     el.setAttribute('aria-valuenow', t.toFixed(paint ? 3 : 2))
-    el.setAttribute('aria-valuetext', formatTime(t, paint ? 3 : 2))
+    const beat = paint && ticks.findLast(k => k.time <= t+1e-6)
+    el.setAttribute('aria-valuetext', beat && beat.bar ? 'Bar ' + beat.bar + ', count ' + beat.count : formatTime(t))
   }
   let dragging = false
   function scrub(e: PointerEvent) {
@@ -146,7 +200,7 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
   new ResizeObserver(redraw).observe(canvas)
   void document.fonts.ready.then(redraw)
   return {
-    load(data: Result) { result = data; t = 0; el.setAttribute('aria-valuemax', String(data.duration)); redraw() },
+    load(data: Result) { result = data; ticks = musicalGrid(data.score, data.duration); t = 0; el.setAttribute('aria-valuemax', String(data.duration)); redraw() },
     time: move,
     painter(next?: Painter, zoom = false) {
       paint = next

@@ -3,12 +3,42 @@ export type Mode = 'both' | Side
 export type Point = { x: number; y: number; z: number }
 export type Wrist = { x: number; z: number }
 export type Note = { pitch: number; start: number; end: number; velocity: number }
-export type Source = Note & { id: number }
+export type Source = Note & { id: number; staff?: 1 | 2; handPin?: Side }
 export type Fingering = Source & { side: Side; finger: number; target: Point }
 export type Strike = Note & { side: Side; finger: number }
 export type PedalSpan = { start: number; end: number }
+export type Pin = { side: Side; finger?: number; overrideStaff?: boolean }
+export type PinMap = Record<number, Pin>
+export type Choice = Pin & { finger: number }
+export function handOnly(p?: Pin) {
+  return p && (p.finger === undefined || p.overrideStaff) ? p.side : undefined
+}
+export function fitsPin(choice: Choice | undefined, pin: Pin) {
+  return choice?.side === pin.side && (pin.finger === undefined || choice.finger === pin.finger)
+}
+export type FingeringMap = Record<number, Choice>
+export interface Notation {
+  xml: string
+  barQuarters: number[]
+  noteIds: number[]
+  fingers: FingeringMap
+  pins: PinMap
+  staffHands: Partial<Record<number, Side>>
+  labels: Record<number, string>
+}
 export interface Score {
+  notation?: Notation
+  /** Number of written voices sharing a physical attack, keyed by source note ID. */
+  unisons?: Record<number, number>
+  meter?: [number, number]
+  meters?: { quarter: number; beats: number; unit: number }[]
+  barNumbers?: string[]
+  barStarts?: number[]
+  timeOffset?: number
+  keys?: { quarter: number; fifths: number; minor: boolean }[]
+  tempos?: { time: number; quarter: number; bpm: number }[]
   pedal?: PedalSpan[]
+  pedalCut?: { start: boolean; end: boolean }
   duplicates?: number
   notes: Source[]
   bpm: number
@@ -17,8 +47,15 @@ export interface Score {
 export interface Settings {
   mode: Mode
   scale: number
+  lockStaffHands?: boolean
 }
-export const defaults: Settings = { mode: 'both', scale: 1.06 }
+export const defaults: Settings = { mode: 'both', scale: 1.06, lockStaffHands: true }
+export function requiredHand(note: Source, settings: Settings): Side | undefined {
+  if (settings.mode !== 'both') return settings.mode
+  if (note.handPin) return note.handPin
+  if (settings.lockStaffHands === false || !note.staff) return undefined
+  return note.staff === 1 ? 'right' : 'left'
+}
 export const sides: Side[] = ['left', 'right']
 export const sign = (side: Side) => side === 'right' ? 1 : -1
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))

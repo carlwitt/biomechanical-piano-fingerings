@@ -1,6 +1,8 @@
 import style from './style.css?inline'
 import { pianoTone } from './audio.ts'
+import { importedFingers, simulateFingering } from './engine/ergonomics.ts'
 import { HZ, simulate } from './engine/simulate.ts'
+import { pedalAt } from './engine/pedal.ts'
 import { defaults, pitchName } from './engine/types.ts'
 import type { Score, Mode, Side } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
@@ -10,8 +12,10 @@ import { timeline, formatTime } from './view/roll.ts'
 // Separate deterministic, non-interactive entry point for offline rendering.
 let draw: (t: number) => void
 let audio: Float32Array
-export async function prepare(score: Score, mode: Mode, stress = false) {
-  const result = simulate(score, { ...defaults, mode })
+export async function prepare(score: Score, mode: Mode, stress = false, lockStaffHands = true) {
+  const settings = { ...defaults, mode, lockStaffHands }
+  const pins = importedFingers(score, settings)
+  const result = Object.keys(pins).length ? simulateFingering(score, settings, pins) : simulate(score, settings)
   const sheet = document.createElement('style')
   sheet.textContent = style + `
     header{height:54px}.brand{color:var(--mint);font-size:20px}
@@ -34,6 +38,7 @@ export async function prepare(score: Score, mode: Mode, stress = false) {
       <div id="scene"></div>
       <div class="legend">
         <span class="left"><b></b>Left hand<strong id="left"></strong></span>
+        <span id="pedal">Sustain</span>
         <span class="right"><strong id="right"></strong>Right hand<b></b></span>
       </div>
     </section>
@@ -47,6 +52,7 @@ export async function prepare(score: Score, mode: Mode, stress = false) {
   const el = (id: string) => document.getElementById(id)!
   el('title').textContent = score.name
   el('duration').textContent = formatTime(result.duration)
+  el('pedal').hidden = !result.pedaling.events.length
   const scene = createScene(el('scene'))
   const roll = timeline(el('roll'), () => {}, () => {})
   const maps = stress ? heatmaps(el('maps')) : null
@@ -65,6 +71,7 @@ export async function prepare(score: Score, mode: Mode, stress = false) {
     scene.time(sample / HZ)
     roll.time(t)
     el('now').textContent = formatTime(t, stress ? 3 : 2)
+    el('pedal').classList.toggle('on', pedalAt(result.pedaling.events, t) >= 0)
     if (maps) {
       maps(result, sample)
       const contact = contactName(result.measures, sample)

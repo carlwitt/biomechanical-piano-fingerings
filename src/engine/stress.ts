@@ -1,10 +1,11 @@
 import { lengths, limits, neutral, neutralYaw, Rig, yawLimit } from './hand.ts'
 import { collisions, palmPoint, PALM, PARTS, WRIST } from './collisions.ts'
 import type { HandPose } from './motion.ts'
+import { directionalSquared, TransferLoad } from './transfer.ts'
 import { clamp, distance } from './types.ts'
 import type { Point } from './types.ts'
 
-export const metrics = ['stretch', 'acceleration', 'angle', 'rotation', 'collision'] as const
+export const metrics = ['stretch', 'acceleration', 'transfer', 'angle', 'rotation', 'collision'] as const
 export type Metric = typeof metrics[number]
 export const STRIDE = PARTS * 2
 export type Overlap = { first: number; last: number; peak: number; a: number; b: number; mm: number }
@@ -14,6 +15,7 @@ export type Overlap = { first: number; last: number; peak: number; a: number; b:
 export interface Measures {
   stretch: Uint8Array
   acceleration: Float32Array
+  transfer: Uint8Array
   angle: Int16Array
   rotation: Uint8Array
   collision: Uint16Array
@@ -63,12 +65,15 @@ export class StressRecorder {
   private ref: ReturnType<typeof reference>
   private rate: number
   private history = Array.from({ length: 3 }, () => new Float64Array(STRIDE * 3))
+  private axes: (Point | undefined)[] = []
+  private load: TransferLoad
   private frames: number
   constructor(frames: number, hz: number, scale: number) {
     this.frames = frames
     this.rate = hz
+    this.load = new TransferLoad(hz, STRIDE)
     const size = frames * STRIDE
-    this.data = { stretch: new Uint8Array(size), acceleration: new Float32Array(size),
+    this.data = { stretch: new Uint8Array(size), acceleration: new Float32Array(size), transfer: new Uint8Array(size),
       angle: new Int16Array(size), rotation: new Uint8Array(size),
       collision: new Uint16Array(size), partner: new Int8Array(size).fill(-1),
       overlaps: [], travel: 0 }
@@ -82,7 +87,7 @@ export class StressRecorder {
     const now = this.history[(frame + 3) % 3]
     const prev = this.history[(frame + 2) % 3]
     const before = this.history[(frame + 1) % 3]
-    const { angle, rotation, stretch, acceleration, collision, partner, overlaps } = this.data
+    const { angle, rotation, stretch, acceleration, transfer, collision, partner, overlaps } = this.data
     const measurement = frame >= 0 && frame < this.frames
     for (const pose of poses) {
       const { side, chains, wrist, q } = pose
@@ -130,13 +135,27 @@ export class StressRecorder {
       if (frame > 0) {
         const w = 3 * (offset + WRIST)
         if (measurement) this.data.travel += Math.hypot(wrist.x - prev[w], (wrist.y ?? 0) - prev[w+1], wrist.z - prev[w + 2])
+        const toSI = this.rate ** 2 / 1000
         for (let part = offset; part < offset + PARTS; part++) {
           const i = part * 3
-          const x = now[i] - 2 * prev[i] + before[i]
-          const y = now[i + 1] - 2 * prev[i + 1] + before[i + 1]
-          const z = now[i + 2] - 2 * prev[i + 2] + before[i + 2]
-          acceleration[base - STRIDE + part] = Math.sqrt(x*x + y*y + z*z) * this.rate ** 2 / 1000
+          const x = (now[i] - 2 * prev[i] + before[i]) * toSI
+          const y = (now[i + 1] - 2 * prev[i + 1] + before[i + 1]) * toSI
+          const z = (now[i + 2] - 2 * prev[i + 2] + before[i + 2]) * toSI
+          acceleration[base - STRIDE + part] = Math.sqrt(x*x + y*y + z*z)
+          transfer[base - STRIDE + part] = this.load.sample(frame - 1, part, directionalSquared(x,y,z,this.axes[part]))
         }
+      }
+      // Use the bending axis at the center sample of the second difference.
+      // Digit blocks are flexion, spread, then the two distal flexions.
+      for (let j = 0; j < PARTS; j++) {
+        const k = j >= PALM ? 5 : 6 + 4 * Math.floor(j/3) + (j%3 === 0 ? 0 : j%3 + 1)
+        const axis = pose.axes?.[k]
+        if (axis) {
+          const basis = this.axes[offset+j] ??= { x: 0, y: 0, z: 0 }
+          basis.x = axis.x
+          basis.y = axis.y
+          basis.z = axis.z
+        } else this.axes[offset+j] = undefined
       }
     }
     if (!measurement) return

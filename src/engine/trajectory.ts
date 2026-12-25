@@ -2,9 +2,17 @@ import { bodiesFor, nearPairs, palmLines, palmPoint, PALM, PARTS } from './colli
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, limits, padRadius, rad, Rig, vector } from './hand.ts'
 import { closest, priorAt, targetAt, RATE, PRE } from './motion.ts'
-import type { HandMotion, HandPose } from './motion.ts'
+import type { Gesture, HandMotion, HandPose } from './motion.ts'
 import { clamp, smooth } from './types.ts'
 import type { Point } from './types.ts'
+
+// In the narrow tail of a natural, bias the pad away from the adjacent
+// raised key so its rounded side also clears the key edge.
+function targetX({ key, deep }: Gesture) {
+  if (!deep) return key.x
+  const middle = (key.tailLeft + key.tailRight) / 2
+  return middle + 1.4 * Math.sign(middle - key.x)
+}
 
 type Row = Float64Array
 const weights = Float64Array.from([
@@ -129,10 +137,14 @@ export class Projector {
       }
       const { key } = g
       const { y } = targetAt(g, t, p.z)
-      const xMargin = g.deep ? 0.15 : key.black ? 1 : 4.7
-      const x = (g.deep ? (key.tailLeft + key.tailRight) / 2 : key.x) - p.x
-      const z = clamp(p.z, key.black || g.deep ? -135 : -42, key.black ? -63 : g.deep ? -71 : i === 0 ? -0.5 : -3)
-      const center = i === 0 ? (key.black ? -65 : -0.8) : key.black || g.deep ? -86 : -30
+      const xMargin = g.deep ? 0.15 : key.black ? 1 : 2.8
+      const x = targetX(g) - p.x
+      const z = g.contactZ ?? clamp(
+        p.z,
+        key.black || g.deep ? -135 : -35,
+        key.black ? -63 : g.deep ? -71 : i === 0 ? -0.5 : -3,
+      )
+      const center = g.contactZ ?? (i === 0 ? (key.black ? -65 : -0.8) : key.black || g.deep ? -86 : -30)
       this.aim(
         i,
         p,
@@ -314,10 +326,10 @@ function alignContacts(s: Projector) {
         const key = g.key
         rig.root(q)
         const p = rig.digit(q, i)
-        const x = (g.deep ? (key.tailLeft + key.tailRight) / 2 : key.x) - p.x
-        const margin = g.deep ? 1.1 : key.black ? 3.7 : i === 0 ? 2.1 : 6.5
+        const x = targetX(g) - p.x
+        const margin = g.deep ? 0.3 : key.black ? 3.7 : i === 0 ? 2.1 : 6.5
         const dx = x - clamp(x, -margin, margin)
-        const dz = clamp(p.z, key.black || g.deep ? -141 : -46, key.black ? -60 : g.deep ? -64 : -3) - p.z
+        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -141 : -39, key.black ? -60 : g.deep ? -64 : -3)) - p.z
         const dy = targetAt(g, t, p.z).y - p.y
         error = Math.max(error, weight * Math.max(Math.abs(dx), Math.abs(dz)))
         if (n === 0 && error < 0.15) continue

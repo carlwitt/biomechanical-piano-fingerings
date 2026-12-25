@@ -7,7 +7,7 @@ import { clamp, pitchName, sides } from '../engine/types.ts'
 import { colors } from './models.ts'
 import { formatTime, type Plot, type timeline } from './roll.ts'
 
-const names = { stretch: 'Stretch', acceleration: 'Acceleration', angle: 'Bend angle', rotation: 'Rotation', collision: 'Collision' }
+const names = { stretch: 'Stretch', acceleration: 'Acceleration', transfer: 'Transfer', angle: 'Bend angle', rotation: 'Rotation', collision: 'Collision' }
 const digits = ['Thumb', 'Index', 'Middle', 'Ring', 'Little']
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 export function partName(part: number) {
@@ -75,11 +75,12 @@ function schematic(side: number) {
   return svg + '</g>'
 }
 
-const legend = { stretch: '0–100', acceleration: 'log m/s²', angle: '−75…90°', rotation: '0–100', collision: '0–21 mm' }
+const legend = { stretch: '0–100', acceleration: 'log m/s²', transfer: '0–100', angle: '−75…90°', rotation: '0–100', collision: '0–21 mm' }
 export function paintTraces(plot: Plot, selected = -1) {
   const { c, width, height, ruler, start, length, span, left, result } = plot
   const data = result.measures
-  const lane = (height - ruler) / metrics.length
+  const traces = metrics.filter(m => m !== 'collision')
+  const lane = (height - ruler) / traces.length
   const compact = width < 640
   const lastFrame = data.angle.length / STRIDE - 1
   const from = Math.round(start * HZ), to = Math.min(Math.round((start + span) * HZ), lastFrame)
@@ -93,7 +94,7 @@ export function paintTraces(plot: Plot, selected = -1) {
     c.fillRect(x, 12, 12, 2)
     c.fillText((compact ? ['L','R'] : ['Left', 'Right'])[s], x + 17, 13)
   })
-  for (const [i, key] of metrics.entries()) {
+  for (const [i, key] of traces.entries()) {
     const top = ruler + lane * i
     const label = compact && key === 'acceleration' ? 'Accel.' : names[key]
     c.fillStyle = '#c1c9d6'
@@ -110,7 +111,7 @@ export function paintTraces(plot: Plot, selected = -1) {
     c.fillRect(0, Math.round(top), width, 1)
     const y = (v: number) => {
       const ratio = key === 'angle' ? (v + 75) / 165 : key === 'acceleration' ? Math.log1p(v) / Math.log(151)
-        : key === 'collision' ? v / 21 : v / 100
+        : v / 100
       return top + lane - 4 - clamp(ratio, 0, 1) * (lane - 8)
     }
     c.fillStyle = '#3e4655'
@@ -227,6 +228,9 @@ export function measurements(roll: ReturnType<typeof timeline>, seek: (time: num
     roll.painter(visible ? plot => paintTraces(plot, focus) : undefined, visible && detail)
   }
   function show(on: boolean) {
+    document.body.classList.remove('notating')
+    $('sheet').hidden = true
+    $('show-sheet').setAttribute('aria-pressed','false')
     visible = on
     $('stress').hidden = !on
     document.body.classList.toggle('measuring', on)

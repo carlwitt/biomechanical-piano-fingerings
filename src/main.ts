@@ -7,10 +7,15 @@ import {
 import { Player } from './audio.ts'
 import { examples } from './engine/examples.ts'
 import { readMidi, writeMidi } from './engine/midi.ts'
-import { digit, rows, asCsv } from './engine/report.ts'
+import { midiStaff, readMusicXML } from './engine/musicxml.ts'
+import { choicesOf } from './engine/assessment.ts'
+import { sheetMusic } from './view/sheet.ts'
+import { digit, rows, asCsv, peakTransfer, pedalCsv } from './engine/report.ts'
+import { pedalAt } from './engine/pedal.ts'
+import { pedalSummary, showPedals } from './view/pedals.ts'
 import { HZ, type Result } from './engine/simulate.ts'
 import { clamp, defaults, sides } from './engine/types.ts'
-import type { Score, Mode, Settings } from './engine/types.ts'
+import type { PinMap, Score, Mode, Settings } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
 import type { CameraView } from './view/scene.ts'
 import { measurements, partName } from './view/measurements.ts'
@@ -48,11 +53,11 @@ let resume = false, loop = false, animation = 0
 let result: Result | undefined, worker: Worker | undefined
 let example = 0
 let settings: Settings = { ...defaults }
-const explorer = alternatives((data, index) => { stop(); load(data, index) }, message)
+const explorer = alternatives((data, index, pins) => { stop(); load(data, index, false, pins) }, message)
 $('alternatives').onclick = () => {
   if (!result) return
   stop()
-  explorer.open(result, example, player.time)
+  explorer.open(result, example, player.time, sheet.pins())
 }
 let onsets: number[] = []
 const roll = timeline($('roll'), seek, start => {
@@ -60,15 +65,22 @@ const roll = timeline($('roll'), seek, start => {
   else if (resume) play()
 })
 const measures = measurements(roll, seek, stop)
+const sheet = sheetMusic(t => {stop();seek(t)}, data => {
+  stop()
+  const t = player.time
+  load(data, example, true)
+  seek(t)
+}, xml => save(xml, 'application/vnd.recordare.musicxml+xml', ' - fingering.musicxml'), message, () => measures.show(false))
 const position = $<HTMLInputElement>('position')
 position.oninput = () => seek(position.valueAsNumber)
 function update(t: number) {
   position.valueAsNumber = t
   fill(position)
   if (result?.score.pedal?.length)
-    $('pedal').classList.toggle('on', result.score.pedal.some(p => t >= p.start && t < p.end))
+    $('pedal').classList.toggle('on', pedalAt(result.pedaling.events, t) >= 0)
   roll.time(t)
   measures.time(t)
+  sheet.time(t)
   scene?.time(Math.round(t * HZ) / HZ)
 }
 function seek(time: number) {
@@ -221,11 +233,17 @@ cameraMenu('Perspective')
 speedMenu(1)
 pieceMenu()
 
-function load(data: Result, index: number) {
+function load(data: Result, index: number, edited = false, keep?: PinMap, focus?: number) {
   result = data
   example = index
   settings = data.settings
   const { score, strikes, quality, duration } = data
+  // MIDI has no written staff. Keep the two staves from the first
+  // two-hand solve stable through edits, searches and passage previews.
+  if (!score.notation && settings.mode === 'both' && !score.notes.some(n => n.staff)) {
+    const choices = choicesOf(data)
+    for (const n of score.notes) n.staff = midiStaff(n, choices)
+  }
   onsets = Array.from(new Set([...score.notes, ...strikes].map(n => Math.round(n.start * 1000) / 1000))).sort((a, b) => a - b)
   player.load(data.sounding)
   position.max = String(duration)
@@ -233,6 +251,7 @@ function load(data: Result, index: number) {
   fill(position)
   $('pedal').hidden = !score.pedal?.length
   $('pedal').classList.toggle('on', score.pedal?.[0]?.start === 0)
+  pedalSummary(data)
   $('piece-name').textContent = score.name
   $('pieces').title = score.name + ' · ' + score.bpm + ' BPM · ' + score.notes.length + ' notes'
   $('demo').hidden = index < 0
@@ -255,13 +274,27 @@ function load(data: Result, index: number) {
   measures.load(data)
   roll.load(data)
   scene?.load(data)
+  if (!edited) sheet.load(data, keep, focus)
+  if (inspectNote != null) {
+    sheet.inspect(inspectNote)
+    inspectNote = undefined
+  } else if (inspectAt != null) {
+    const time = inspectAt
+    inspectAt = undefined
+    if (Number.isFinite(time) && time >= 0 && time <= data.duration)
+      measures.inspect(-1, Math.round(time * HZ))
+  }
 }
 function metric(value: number) {
   return value < .1 ? '&lt;0.1 ms' : value.toFixed(1) + ' ms'
 }
-function compute(score: Score, index: number, opts: Settings) {
+function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
   stop()
+  const resume = keep && result?.score === score ? { time: player.time, focus: sheet.selection() } : undefined
   explorer.reset()
+  sheet.cancel()
+  sheetLock.checked = opts.lockStaffHands !== false
+  sheetLock.disabled = true
   worker?.terminate()
   $('loading').hidden = false
   $('message').hidden = true
@@ -271,13 +304,18 @@ function compute(score: Score, index: number, opts: Settings) {
   const finish = () => {
     job.terminate()
     $('loading').hidden = true
+    sheetLock.checked = settings.lockStaffHands !== false
+    sheetLock.disabled = settings.mode !== 'both'
     $<HTMLButtonElement>('export').disabled = !result
     $<HTMLButtonElement>('alternatives').disabled = !result
   }
   job.onmessage = ({ data }) => {
     finish()
     if (data.error) message(data.error)
-    else load(data.result, index)
+    else {
+      load(data.result, index, false, keep, resume?.focus)
+      if (resume) seek(resume.time)
+    }
   }
   job.onerror = () => { finish(); message('The simulation could not start. Try a shorter MIDI snippet or another browser.') }
   job.postMessage({ score, settings: opts })
@@ -285,7 +323,8 @@ function compute(score: Score, index: number, opts: Settings) {
 async function openFile(file: File) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer())
-    compute(readMidi(bytes, file.name), -1, settings)
+    const read = /\.(musicxml|mxl|xml)$/i.test(file.name) ? readMusicXML : readMidi
+    compute(read(bytes, file.name), -1, settings)
   } catch (e) { message(e instanceof Error ? e.message : 'Invalid MIDI file.') }
 }
 const upload = $<HTMLInputElement>('upload')
@@ -307,12 +346,19 @@ window.ondrop = e => {
 function save(content: BlobPart, type: string, suffix: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([content], { type }))
-  a.download = (result?.score.name ?? 'Keyform').replace(/\.midi?$/i, '') + suffix
+  a.download = (result?.score.name ?? 'Keyform').replace(/\.(midi?|musicxml|xml|mxl)$/i, '') + suffix
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
 $('export').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
 $('csv').onclick = () => { if (result) save(asCsv(result), 'text/csv', ' - fingering.csv') }
+$('pedal-csv').onclick = () => { if (result) save(pedalCsv(result), 'text/csv', ' - pedal.csv') }
+$('pedal-report').onclick = $('sheet-pedal').onclick = () => {
+  if (!result) return
+  stop()
+  $<HTMLDialogElement>('report-dialog').close()
+  showPedals(result, seek)
+}
 
 document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach(el => el.onclick = () => el.closest('dialog')!.close())
 document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
@@ -321,12 +367,20 @@ document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
 })
 $('help').onclick = () => $<HTMLDialogElement>('help-dialog').showModal()
 const scale = $<HTMLInputElement>('scale')
+const staffLock = $<HTMLInputElement>('staff-lock')
+const sheetLock = $<HTMLInputElement>('sheet-staff-lock')
+sheetLock.onchange = () => {
+  $('sheet').focus({ preventScroll: true })
+  if (result) compute(result.score, example, { ...settings, lockStaffHands: sheetLock.checked }, sheet.pins())
+}
 function updateSettings() {
   $('scale-label').textContent = scale.value + '%'
+  staffLock.disabled = !document.querySelector<HTMLInputElement>('#model input[value="both"]')!.checked
   fill(scale)
 }
 function setForm(opts: Settings) {
   scale.valueAsNumber = Math.round(opts.scale * 100)
+  staffLock.checked = opts.lockStaffHands !== false
   document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
   updateSettings()
 }
@@ -336,12 +390,14 @@ $('settings').onclick = () => {
   $<HTMLDialogElement>('settings-dialog').showModal()
 }
 scale.oninput = updateSettings
+$('model').onchange = updateSettings
 $('reset').onclick = () => setForm(defaults)
 $('model').onsubmit = e => {
   e.preventDefault()
   const mode = new FormData($<HTMLFormElement>('model')).get('mode') as Mode
   $<HTMLDialogElement>('settings-dialog').close()
-  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100 })
+  if (result) compute(result.score, example, { mode, scale: scale.valueAsNumber / 100,
+    lockStaffHands: staffLock.checked }, sheet.pins())
 }
 
 function delta(value: number | null) {
@@ -387,6 +443,9 @@ function showReport() {
     card(partName(part), value.toFixed(1) + ' / ' + bounds[key], formatTime(frame / HZ, 3) + ' ↗',
       value > bounds[key], () => measures.inspect(part, frame))
   }
+  const peak = peakTransfer(result)
+  card('Transfer', peak.value + ' / 100', formatTime(peak.frame / HZ, 3) + ' ↗',
+    false, peak.value ? () => measures.inspect(peak.part, peak.frame) : undefined)
   const worst = result.measures.overlaps.reduce<typeof result.measures.overlaps[number] | undefined>(
     (p, o) => !p || o.mm > p.mm ? o : p, undefined)
   card('Collision', result.viability.maxCollision.toFixed(2) + ' mm',
@@ -394,6 +453,7 @@ function showReport() {
     worst ? () => measures.inspect(worst.a, worst.peak) : undefined)
   $('duplicates').textContent = result.score.duplicates ?
     'Ignored ' + result.score.duplicates + ' duplicate zero-length notes. ' : ''
+  if (result.score.unisons) $('duplicates').textContent += 'The × count shows how many voices share one key attack. '
   const filter = $<HTMLInputElement>('differences')
   const entries = rows(result)
   const issues = entries.filter(r => !r.input || !r.hit || Math.abs(r.sounding!) > 100)
@@ -404,7 +464,7 @@ function showReport() {
     $('report').replaceChildren(...(filter.checked ? issues : entries).map(r => {
       const tr = document.createElement('tr')
       tr.tabIndex = 0
-      const values = [formatTime(r.time), r.name, digit(r.assignment) || (r.input ? '—' : 'Extra'),
+      const values = [formatTime(r.time), r.name + (r.voices > 1 ? ' ×' + r.voices : ''), digit(r.assignment) || (r.input ? '—' : 'Extra'),
         digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—')]
       values.forEach((value, i) => {
         const td = tr.insertCell()
@@ -413,8 +473,21 @@ function showReport() {
         if (i === 3) td.className = r.hit?.side ?? 'bad'
         if (i === 6 && Math.abs(r.sounding ?? 0) > 100) td.className = 'bad'
       })
+      const cell = tr.insertCell()
+      const landing = r.transfer
+      if (landing) {
+        const button = document.createElement('button')
+        button.textContent = landing.value + ' ↗'
+        button.title = 'Inspect transfer at ' + partName(landing.part)
+        button.onclick = e => {
+          e.stopPropagation()
+          dialog.close()
+          measures.inspect(landing.part, landing.frame)
+        }
+        cell.append(button)
+      } else cell.textContent = '—'
       tr.onclick = () => { dialog.close(); seek(r.hit?.start ?? r.time) }
-      tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tr.click() } }
+      tr.onkeydown = e => { if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tr.click() } }
       return tr
     }))
     $('report').parentElement!.parentElement!.scrollTop = 0
@@ -426,6 +499,8 @@ function showReport() {
 $('results').onclick = $('quality').onclick = showReport
 window.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || e.altKey || e.ctrlKey || e.metaKey) return
+  if ($('loading').hidden && sheet.keydown(e)) { e.preventDefault(); return }
+  if (e.key.toLowerCase() === 'n') { e.preventDefault(); sheet.show(); return }
   if (e.key.toLowerCase() === 's') { e.preventDefault(); measures.toggle(); return }
   if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     e.preventDefault()
@@ -433,7 +508,7 @@ window.addEventListener('keydown', e => {
     seek((Math.round(player.time * HZ) + (e.key === 'ArrowRight' ? 1 : -1)) / HZ)
     return
   }
-  if (e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.key !== ' ')) return
+  if (e.target === sheetLock || e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.key !== ' ')) return
   const keys: Record<string, string> = { ' ': 'play', l: 'loop', m: 'mute', r: 'fit', f: 'expand',
     arrowleft: 'prev', arrowright: 'next' }
   const action = keys[e.key.toLowerCase()]
@@ -446,10 +521,17 @@ window.addEventListener('keydown', e => {
   if (e.key === 'End') seek(result?.duration ?? 0)
 })
 const embedded = document.querySelector<HTMLMetaElement>('meta[name="keyform-midi"]')
+const query = new URLSearchParams(location.hash.slice(1))
+const requestedTime = query.get('t')
+let inspectNote = query.has('note') ? Number(query.get('note')) - 1 : undefined
+let inspectAt = requestedTime ? Number(requestedTime) : undefined
 measures.show(location.hash === '#stress' || (!!embedded && location.hash !== '#roll'))
+if (location.hash === '#sheet') sheet.show()
 if (embedded) {
   const bytes = Uint8Array.from(atob(embedded.content), c => c.charCodeAt(0))
-  const score = readMidi(bytes, decodeURIComponent(embedded.dataset.title!))
+  const read = embedded.dataset.format === 'xml' ? readMusicXML : readMidi
+  const score = read(bytes, decodeURIComponent(embedded.dataset.title!))
   settings.mode = embedded.dataset.mode as Mode
+  settings.lockStaffHands = embedded.dataset.staffLock !== 'false'
   compute(score, -1, settings)
 } else compute(examples[0], 0, settings)

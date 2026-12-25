@@ -1,0 +1,105 @@
+{
+  "piece": "study.musicxml",
+  "settings": {
+    "mode": "both",
+    "scale": 1.06,
+    "lockStaffHands": true
+  },
+  "samplesPerSecond": 360,
+  "evaluation": {
+    "failed": [],
+    "possible": true,
+    "reason": "",
+    "sharedShortfallMs": 0,
+    "handComfort": 75.6,
+    "pedalPenalty": 0,
+    "comfort": 75.6
+  },
+  "automatic": {
+    "failed": [],
+    "possible": true,
+    "reason": "",
+    "sharedShortfallMs": 0,
+    "handComfort": 78.3,
+    "pedalPenalty": 0,
+    "comfort": 78.3
+  },
+  "unisons": {},
+  "pedal": {
+    "referenceSeconds": {
+      "down": 0.08,
+      "up": 0.04,
+      "cycle": 0.18
+    },
+    "events": [],
+    "flagged": 0,
+    "penalty": 0
+  },
+  "transfer": {
+    "windowSeconds": 0.12,
+    "referenceMps2": 20,
+    "peak": {
+      "frame": 885,
+      "part": 14,
+      "value": 66,
+      "seconds": 2.4583333333333335
+    }
+  },
+  "handModel": "MyoSim 0.2.5 / MyoHand (kinematics)",
+  "motion": {
+    "motionPassed": true,
+    "attacksMatched": true,
+    "passed": true,
+    "collisionFree": true,
+    "accelerationBounded": true,
+    "angular": {
+      "finger": 399.3908209952096,
+      "wrist": 93.81073678530727,
+      "fingerLimit": 1000,
+      "wristLimit": 350
+    },
+    "angularViolations": 0,
+    "invalidCoordinates": 0,
+    "collisionFrames": 0,
+    "maxCollision": 0,
+    "accelerationFrames": 0,
+    "peaks": {
+      "digit": {
+        "value": 62.123504638671875,
+        "part": 14,
+        "frame": 881,
+        "seconds": 2.4472222222222224
+      },
+      "palm": {
+        "value": 28.155309677124023,
+        "part": 15,
+        "frame": 882,
+        "seconds": 2.45
+      },
+      "wrist": {
+        "value": 22.190244674682617,
+        "part": 16,
+        "frame": 881,
+        "seconds": 2.4472222222222224
+      }
+    },
+    "bounds": {
+      "digit": 80,
+      "palm": 30,
+      "wrist": 25
+    },
+    "maxAcceleration": 62.123504638671875,
+    "overlaps": []
+  },
+  "midi": {
+    "matched": 12,
+    "timing": 0.000005191742068445919,
+    "sounding": 19.839095626020853,
+    "duration": 19.839095626020857,
+    "velocity": 0,
+    "sharedShortfallMs": 0,
+    "inputs": 12,
+    "extra": [],
+    "missed": []
+  }
+}
