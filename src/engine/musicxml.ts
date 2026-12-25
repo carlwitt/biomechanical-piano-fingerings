@@ -4,7 +4,8 @@ import { scoreFromNotes } from './midi.ts'
 import { pedalReference } from './pedal.ts'
 import {
   clamp,
-  type Choice, type PinMap,
+  type Choice,
+  type PinMap,
   type FingeringMap,
   type Notation,
   type Score,
@@ -150,11 +151,13 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
           if (one(item, 'transpose'))
             st.transpose = Number(value(item, 'chromatic')) + 12 * Number(value(item, 'octave-change'))
           if (value(item, 'beats')) {
-            const beats = value(item, 'beats').split('+').reduce((n, v) => n + Number(v), 0)
+            const beats = value(item, 'beats')
+              .split('+')
+              .reduce((n, v) => n + Number(v), 0)
             const unit = Number(value(item, 'beat-type'))
             if (beats > 0 && unit > 0) {
               meter ??= [beats, unit]
-              if (meters.at(-1)?.quarter !== barStart) meters.push({quarter: barStart, beats, unit})
+              if (meters.at(-1)?.quarter !== barStart) meters.push({ quarter: barStart, beats, unit })
             }
           }
           continue
@@ -264,8 +267,10 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
         if (ties.includes('start')) st.ties.set(key, n)
         else st.ties.delete(key)
         const f = one(item, 'fingering')
-        const meta = descendants(item, 'technical').flatMap(t => Array.from(t.childNodes))
-          .find(c => c.nodeType === 8 && handComment.test(c.nodeValue ?? ''))?.nodeValue?.match(handComment)
+        const meta = descendants(item, 'technical')
+          .flatMap((t) => Array.from(t.childNodes))
+          .find((c) => c.nodeType === 8 && handComment.test(c.nodeValue ?? ''))
+          ?.nodeValue?.match(handComment)
         if (meta?.[2] === ' only') n.pinHand = meta[1] === 'L' ? 'left' : 'right'
         const digit = Number(f?.textContent?.trim())
         if (!n.choice && Number.isInteger(digit) && digit >= 1 && digit <= 5) {
@@ -389,7 +394,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
   score.tempos = map
   score.meter = meter
   score.meters = meters
-  score.barNumbers = measures[0].map((m,i) => m.getAttribute('number') || String(i+1))
+  score.barNumbers = measures[0].map((m, i) => m.getAttribute('number') || String(i + 1))
   score.barStarts = barQuarters
   return score
 }
@@ -445,6 +450,7 @@ export function markedXML(source: Notation, fingers: PinMap, display = false, pi
     tech.appendChild(mark)
   })
   if (display) {
+    moveToHands(root, source, pins)
     for (const tag of ['image', 'credit-image', 'link', 'print', 'fingering'])
       for (const el of descendants(root, tag)) el.parentNode?.removeChild(el)
   }
@@ -454,6 +460,70 @@ export function markedXML(source: Notation, fingers: PinMap, display = false, pi
 export function quarterAt(score: Score, time: number) {
   const event = score.tempos?.findLast((e) => e.time <= time) ?? { time: 0, bpm: score.bpm, quarter: 0 }
   return event.quarter + ((time - event.time) * event.bpm) / 60
+}
+
+export function handAssignedXML(score: Score, fingers: FingeringMap) {
+  for (const n of score.notes) {
+    if (!fingers[n.id])
+      throw Error('Cannot split the score: a note has no computed hand assignment.')
+  }
+  const source = notationFor({
+    ...score,
+    notes: score.notes.map(n => ({ ...n, staff: undefined })),
+  }, fingers)
+  const root = parse(markedXML(source, fingers, false, {}))
+  moveToHands(root, source, fingers)
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(root)
+}
+
+function moveToHands(root: XmlElement, source: Notation, hands: PinMap) {
+  if (!Object.keys(hands).length) return
+  const doc = root.ownerDocument!
+  const pitched = descendants(root, 'note').filter(n => one(n, 'pitch'))
+  pitched.forEach((note, index) => {
+    const choice = hands[source.noteIds[index]]
+    if (!choice) return
+    let staff = children(note, 'staff')[0]
+    if (!staff) {
+      staff = doc.createElement('staff')
+      note.insertBefore(staff, children(note).find(n =>
+        ['beam', 'notations', 'lyric', 'play', 'listen'].includes(n.localName!)) ?? null)
+    }
+    staff.textContent = choice.side === 'right' ? '1' : '2'
+  })
+  for (const part of children(root, 'part')) {
+    const measure = children(part, 'measure')[0]
+    if (!measure) continue
+    let attributes = children(measure, 'attributes')[0]
+    if (!attributes) {
+      attributes = doc.createElement('attributes')
+      measure.insertBefore(attributes, measure.firstChild)
+    }
+    let staves = children(attributes, 'staves')[0]
+    if (!staves) {
+      staves = doc.createElement('staves')
+      attributes.insertBefore(staves, children(attributes).find(n =>
+        ['part-symbol', 'instruments', 'clef', 'staff-details', 'transpose', 'directive', 'measure-style'].includes(n.localName!)) ?? null)
+    }
+    staves.textContent = '2'
+    for (const [number, sign, line] of [[1, 'G', 2], [2, 'F', 4]] as const) {
+      const clefs = children(attributes, 'clef')
+      const existing = clefs.find(c => Number(c.getAttribute('number') || 1) === number)
+      if (existing) {
+        existing.setAttribute('number', String(number))
+        continue
+      }
+      const clef = doc.createElement('clef')
+      clef.setAttribute('number', String(number))
+      for (const [tag, value] of [['sign', sign], ['line', String(line)]]) {
+        const element = doc.createElement(tag)
+        element.textContent = value
+        clef.appendChild(element)
+      }
+      attributes.insertBefore(clef, children(attributes).find(n =>
+        ['staff-details', 'transpose', 'directive', 'measure-style'].includes(n.localName!)) ?? null)
+    }
+  }
 }
 
 // MIDI has no written staff. Reuse an existing layout when the fingering

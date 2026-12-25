@@ -11,18 +11,44 @@
     "possible": true,
     "reason": "",
     "sharedShortfallMs": 0,
-    "handComfort": 55.7,
+    "fidelityError": 4.1848,
+    "contactPenalty": 1.381054449157792,
+    "handComfort": 54.7,
     "pedalPenalty": 0,
-    "comfort": 55.7
+    "comfort": 54.7
   },
   "automatic": {
     "failed": [],
     "possible": true,
     "reason": "",
     "sharedShortfallMs": 0,
-    "handComfort": 55.7,
+    "fidelityError": 4.1848,
+    "contactPenalty": 1.381054449157792,
+    "handComfort": 54.7,
     "pedalPenalty": 0,
-    "comfort": 55.7
+    "comfort": 54.7
+  },
+  "search": {
+    "fingerings": 5,
+    "restored": false,
+    "adjusted": false
+  },
+  "contact": {
+    "action": {
+      "resistanceN": 0.5,
+      "massKg": 0.05,
+      "momentReferenceNm": 0.1,
+      "offsetMm": 4,
+      "directions": 16
+    },
+    "forcePeakN": 1.1430306682747546,
+    "momentPeakNm": 0.08417476491877149,
+    "maxDriftMm": 46.846894137788,
+    "minMarginMm": 0.46628767928349646,
+    "vulnerable": 9,
+    "momentPenalty": 1.1946351498017067,
+    "stabilityPenalty": 0.18641929935608542,
+    "penalty": 1.381054449157792
   },
   "unisons": {
     "40": 2
@@ -55,8 +81,8 @@
     "collisionFree": true,
     "accelerationBounded": true,
     "angular": {
-      "finger": 936.7823638872103,
-      "wrist": 262.5366949171803,
+      "finger": 880.0000000000025,
+      "wrist": 262.5347491040481,
       "fingerLimit": 1000,
       "wristLimit": 350
     },
@@ -73,10 +99,10 @@
         "seconds": 4.288888888888889
       },
       "palm": {
-        "value": 29.064857482910156,
+        "value": 28.879600524902344,
         "part": 15,
-        "frame": 1969,
-        "seconds": 5.469444444444444
+        "frame": 1558,
+        "seconds": 4.3277777777777775
       },
       "wrist": {
         "value": 24.233699798583984,
@@ -95,9 +121,10 @@
   },
   "midi": {
     "matched": 58,
-    "timing": 0.011328294325998123,
-    "sounding": 67.15728009630332,
-    "duration": 67.15728009630331,
+    "fidelityError": 4.1848,
+    "timing": 0.011328078414494888,
+    "sounding": 62.83221091955988,
+    "duration": 62.83221091955986,
     "velocity": 1.6206896551724137,
     "sharedShortfallMs": 0,
     "inputs": 58,

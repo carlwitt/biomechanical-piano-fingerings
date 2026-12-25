@@ -1,18 +1,20 @@
 import { StressRecorder } from './stress.ts'
-import { Keyboard } from './keyboard.ts'
+import { Keyboard, ON, strokeTime } from './keyboard.ts'
 import { keyBodiesOf } from './collisions.ts'
-import { motionFor, poseAt, padsOf, HZ } from './motion.ts'
-import { plan, type Plan } from './planner.ts'
+import { motionFor, poseAt, padsOf, restoreHolds, HZ, type HandMotion } from './motion.ts'
+import { alternativePlans, plan, type Plan } from './planner.ts'
 import { optimize } from './trajectory.ts'
-import { defaults, sides } from './types.ts'
+import { clamp, defaults, sides } from './types.ts'
 import type { Source, Strike, Score, Settings, PedalSpan, Note, PinMap } from './types.ts'
-import { assess, motionLoad } from './assessment.ts'
+import { assess, compareGrades } from './assessment.ts'
 import { pedalTiming } from './pedal.ts'
 
+import { contactLoads } from './contact.ts'
 import { refine } from './refine.ts'
 import { validate } from './validation.ts'
 export { HZ }
 export const TOLERANCE = .06
+export type Progress = (step: string) => void
 
 export function ringingEnd(n: Note, pedal: PedalSpan[] = []) {
   return pedal.find(p => p.start <= n.end && p.end > n.end)?.end ?? n.end
@@ -48,21 +50,31 @@ export function compare(notes: Source[], strikes: Strike[], pedal?: PedalSpan[])
     if (!byPitch.has(hit.pitch)) byPitch.set(hit.pitch, [])
     byPitch.get(hit.pitch)!.push(hit)
   }
-  let matched = 0, timing = 0, velocity = 0, duration = 0, sounding = 0
+  let matched = 0, timing = 0, velocity = 0, duration = 0, sounding = 0, squared = 0
+  // Ignore differences up to one simulation sample and two velocity steps.
+  // Square per note so a single truncated hold survives aggregation.
+  const excess = (ms: number) => Math.max(0, Math.abs(ms) - 1000 / HZ)
   const pairs = notes.map(note => {
     const queue = byPitch.get(note.pitch)
     const i = queue?.findIndex(hit => Math.abs(hit.start - note.start) <= TOLERANCE) ?? -1
     if (!queue || i < 0) return null
     const hit = queue.splice(i, 1)[0]
     matched++
-    timing += Math.abs(hit.start - note.start)
-    velocity += Math.abs(hit.velocity - note.velocity)
-    duration += Math.abs((hit.end - hit.start) - (note.end - note.start))
-    sounding += Math.abs(soundingError(note, hit, pedal))
+    const onset = Math.abs(hit.start - note.start)
+    const dynamic = Math.abs(hit.velocity - note.velocity)
+    const hold = Math.abs((hit.end - hit.start) - (note.end - note.start))
+    const sound = Math.abs(soundingError(note, hit, pedal))
+    timing += onset
+    velocity += dynamic
+    duration += hold
+    sounding += sound
+    squared += (excess(1000 * onset) / 10) ** 2 + (Math.max(0, dynamic - 2) / 5) ** 2 +
+      .5 * ((excess(1000 * hold) / 20) ** 2 + (excess(sound) / 20) ** 2)
     return hit
   })
   const extra = Array.from(byPitch.values()).flat().sort((a, b) => a.start - b.start)
-  return { pairs, matched, extra, timing: matched ? timing * 1000 / matched : null,
+  const fidelityError = Math.round(10000 * Math.sqrt(squared / Math.max(1, matched))) / 10000
+  return { pairs, matched, extra, fidelityError, timing: matched ? timing * 1000 / matched : null,
     sounding: matched ? sounding / matched : null, duration: matched ? duration * 1000 / matched : null, velocity: matched ? velocity / matched : null }
 }
 
@@ -90,56 +102,80 @@ function trial(score: Score, settings: Settings, solution: Plan, first: number, 
     .filter(a => a.time >= start && a.time < end).map(a => ({ ...a, time: a.time - start }))
   const result = replay(excerpt, settings, { ...solution, assignments: solution.assignments.filter(inRange).map(shift),
     anchors: { left: anchors('left'), right: anchors('right') } })
-  const load = motionLoad(result, Math.floor((first - start - .35) * HZ), Math.ceil((last - start + .35) * HZ))
-  return { possible: assess(result).possible, load, shortfall: result.quality.sharedShortfallMs }
+  return assess(result)
 }
 
-export function choosePlan(score: Score, settings: Settings, pins?: PinMap): Plan {
-  checkSize(score)
-  const proposal = plan(score.notes, planningSettings(settings), score.pedal, (proposal, reference, first, last) => {
+function signature(p: Plan) {
+  return p.assignments.map(n => n.id + ':' + n.side + ':' + n.finger).join(',')
+}
+
+// Keep the local two-beam review as a seed. Independently search whole
+// fingering histories, including paths that converge on the same wrist.
+export function solve(score: Score, settings: Settings, pins?: PinMap, progress?: Progress): Result {
+  const end = checkSize(score)
+  progress?.('Planning finger assignments and reviewing local alternatives')
+  const forecast = planningSettings(settings)
+  const seed = plan(score.notes, forecast, score.pedal, (proposal, reference, first, last) => {
     const a = trial(score, settings, proposal, first, last)
     const b = trial(score, settings, reference, first, last)
-    if (a.possible !== b.possible) return a.possible
-    if (a.shortfall !== b.shortfall) return a.shortfall < b.shortfall
-    return a.load <= b.load
+    return compareGrades(a, b) <= 0
   }, pins, score.unisons)
-  if (!score.unisons) return proposal
+  progress?.('Evaluating initial fingering')
+  let best = replay(score, settings, seed, progress)
+  let grade = assess(best)
+  if (score.notes.every(n => pins?.[n.id]?.finger)) return best
 
-  // During a hand crossing a pad can rebound onto an already sounding key.
-  // Try lifting it before that second contact. Re-run the entire keyboard
-  // with the same fingers and keep the change only if all strikes pass.
-  const test = replay(score, settings, proposal)
-  if (test.quality.extra.length) {
-    for (const hit of test.quality.extra.slice(-3).reverse()) {
-      const touch = proposal.assignments.findLast(n => n.side === hit.side && n.finger === hit.finger &&
-        n.pitch === hit.pitch && n.start < hit.start && hit.start < n.end)
-      if (!touch) continue
-      const next = { ...proposal, assignments: proposal.assignments.map(n =>
-        n === touch ? { ...n, end: hit.start } : n) }
-      const result = replay(score, settings, next)
-      if (assess(result).possible && result.quality.sharedShortfallMs <= test.quality.sharedShortfallMs) return next
+  const seen = new Set([signature(seed)])
+  function consider(proposal: Plan) {
+    const id = signature(proposal)
+    if (seen.has(id)) return
+    seen.add(id)
+    progress?.('Evaluating alternative fingering ' + (seen.size - 1))
+    const candidate = replay(score, settings, proposal, progress)
+    const next = assess(candidate)
+    if (compareGrades(next, grade) < 0 ||
+        (!next.possible && !grade.possible && next.failed.length + candidate.quality.extra.length <
+          grade.failed.length + best.quality.extra.length)) {
+      best = candidate
+      grade = next
     }
   }
-  // A complete attack list can still truncate the longer voice. Try
-  // neighboring digits on that hand without disturbing any user pins.
-  if (test.quality.sharedShortfallMs) {
-    for (const n of proposal.assignments) {
+
+  // Keep the longer shared voice in the candidate pool even if its
+  // approach was pruned by the independent, narrower search.
+  if (score.unisons && grade.sharedShortfallMs) {
+    for (const n of seed.assignments) {
       if (!score.unisons[n.id] || pins?.[n.id]?.finger) continue
       for (const finger of [n.finger + 1, n.finger - 1]) {
-        if (finger < 1 || finger > 5) continue
+        if (finger < 1 || finger > 5 || seen.size >= 5) continue
         const fixed = { ...pins, [n.id]: { side: n.side, finger, overrideStaff: !!n.handPin } }
         let next: Plan
         try {
-          next = plan(score.notes, planningSettings(settings), score.pedal, undefined, fixed, score.unisons)
+          next = plan(score.notes, forecast, score.pedal, undefined, fixed, score.unisons)
         } catch {
           continue
         }
-        const result = replay(score, settings, next)
-        if (assess(result).possible && result.quality.sharedShortfallMs < test.quality.sharedShortfallMs) return next
+        consider(next)
       }
     }
   }
-  return proposal
+  // Full IK and 360 Hz validation dominate the cost. Bound the number
+  // of replays for longer pieces and retain just the best in memory.
+  const budget = end <= 6 ? 8 : end <= 12 ? 5 : end <= 30 ? 3 : 2
+  progress?.('Searching additional fingering paths')
+  const pool = alternativePlans(score.notes, forecast, score.pedal, end > 30 ? 14 : end <= 6 && settings.mode !== 'both' ? 128 : 32, pins, score.unisons)
+  const limit = seen.size + budget - 1
+  for (const candidate of pool) {
+    if (seen.size >= limit) break
+    consider(candidate)
+  }
+  best.search.fingerings = seen.size
+  progress?.('Selected best result from ' + seen.size + ' fingerings')
+  return best
+}
+
+export function choosePlan(score: Score, settings: Settings, pins?: PinMap) {
+  return solve(score, settings, pins).solution
 }
 
 function checkSize(score: Score) {
@@ -149,21 +185,65 @@ function checkSize(score: Score) {
   return end
 }
 
-export function simulate(score: Score, settings: Settings = defaults, proposal?: Plan) {
-  return replay(score, settings, proposal ?? choosePlan(score, settings))
+export function simulate(score: Score, settings: Settings = defaults, proposal?: Plan, progress?: Progress): Result {
+  return proposal ? replay(score, settings, proposal, progress) : solve(score, settings, undefined, progress)
 }
 
-function replay(score: Score, settings: Settings, solution: Plan) {
+function replay(score: Score, settings: Settings, solution: Plan, progress?: Progress): Result {
   const end = checkSize(score)
-  const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
+  progress?.('Preparing wrist paths and finger gestures')
+  const prepare = () => sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
+  const motions = prepare()
+  const restored = restoreHolds(motions, score.notes)
+  let requested = run(score, settings, solution, motions, end, restored, progress)
+  let grade = assess(requested)
+  // One bounded feedback pass on short excerpts. Change the approach speed
+  // in the IK target and remeasure the keyboard, never the recorded strike.
+  if (end <= 12 && grade.possible && grade.fidelityError && requested.quality.velocity) {
+    const errors = new Map<number, number>()
+    requested.quality.pairs.forEach((hit, i) => {
+      const n = score.notes[i]
+      if (hit && Math.abs(hit.velocity - n.velocity) > 2) errors.set(n.id, n.velocity - hit.velocity)
+    })
+    if (errors.size) {
+      progress?.('Refining attack velocities')
+      const adjusted = prepare()
+      if (restored) restoreHolds(adjusted, score.notes)
+      for (const m of adjusted) for (const track of m.tracks) for (const g of track) {
+        const error = errors.get(g.note.id)
+        if (!error) continue
+        const stroke = strokeTime(clamp(g.note.velocity + clamp(error, -12, 12), 1, 127))
+        g.contact += ON * (g.stroke - stroke)
+        g.stroke = stroke
+      }
+      const corrected = run(score, settings, solution, adjusted, end, restored, progress)
+      const revised = assess(corrected)
+      if (compareGrades(revised, grade) < 0) {
+        requested = corrected
+        grade = revised
+        requested.search.adjusted = true
+      }
+    }
+  }
+  if (!restored || (grade.possible && !grade.sharedShortfallMs && !grade.fidelityError)) return requested
+  progress?.('Comparing clearance-focused motion')
+  const clearance = run(score, settings, solution, prepare(), end, false, progress)
+  return compareGrades(grade, assess(clearance)) < 0 ? requested : clearance
+}
+
+function run(score: Score, settings: Settings, solution: Plan, motions: HandMotion[],
+  end: number, restored: boolean, progress?: Progress) {
   const duration = Math.ceil((end + .18) * 10) / 10
+  progress?.('Optimizing joint trajectories')
   optimize(motions,duration)
   const frames = Math.ceil(duration * HZ) + 1
+  progress?.('Refining collision clearance and acceleration')
   refine(motions,frames)
   // Signed, normalized key displacements: left negative and right positive.
   const depths = new Int8Array(frames * 88)
   const board = new Keyboard()
   const recorder = new StressRecorder(frames, HZ, settings.scale)
+  progress?.('Replaying physical key contacts at ' + HZ + ' Hz')
   for (let frame = -Math.ceil(.11 * HZ); frame <= frames; frame++) {
     const t = frame / HZ
     const poses = motions.map(m => poseAt(m, t))
@@ -182,10 +262,14 @@ function replay(score: Score, settings: Settings, solution: Plan) {
   // Dampers affect the ringing strings. The physical key releases in
   // strikes remain intact for MIDI note-offs and for the quality report.
   const sounding = strikes.map(n => ({ ...n, end: ringingEnd(n, score.pedal) }))
+  progress?.('Validating note accuracy, joint limits and motion')
   const matched = compare(score.notes, strikes, score.pedal)
   const quality = { ...matched, sharedShortfallMs: sharedShortfallMs(score, matched.pairs) }
   const viability = validate(recorder.data, motions, quality.matched === score.notes.length && !quality.extra.length)
-  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality, pedaling: pedalTiming(score),
+  const contacts = contactLoads(board, motions)
+  const search = { fingerings: 1, restored, adjusted: false }
+  return { score, settings, duration, depths, solution, motions, strikes, sounding, quality, contacts, search,
+    pedaling: pedalTiming(score),
     measures: recorder.data, viability }
 }
-export type Result = ReturnType<typeof simulate>
+export type Result = ReturnType<typeof run>

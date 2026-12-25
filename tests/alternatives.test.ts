@@ -13,6 +13,33 @@ const score = scoreFromNotes('passage test', 120, [
 ])
 score.pedal = [{ start: .5, end: 2.5 }, { start: 3, end: 4.5 }]
 
+test('solver progress follows real replay phases without changing the result', () => {
+  const excerpt = passage(score, 1, 2.4)
+  const steps: string[] = []
+  const reported = simulate(excerpt, defaults, undefined, step => steps.push(step))
+  const ordinary = simulate(excerpt, defaults)
+  const phases = [
+    'Planning finger assignments',
+    'Evaluating initial fingering',
+    'Preparing wrist paths',
+    'Optimizing joint trajectories',
+    'Refining collision clearance',
+    'Replaying physical key contacts',
+    'Validating note accuracy',
+    'Searching additional fingering paths',
+  ]
+  let previous = -1
+  for (const phase of phases) {
+    const index = steps.findIndex((step, i) => i > previous && step.startsWith(phase))
+    assert.ok(index > previous, 'Missing or out-of-order phase: ' + phase)
+    previous = index
+  }
+  assert.match(steps.at(-1)!, /^Selected best result/)
+  assert.deepEqual(reported.solution, ordinary.solution)
+  assert.deepEqual(reported.strikes, ordinary.strikes)
+  assert.deepEqual(reported.viability, ordinary.viability)
+})
+
 test('passages clip boundary notes and pedal without changing pitches, IDs or velocities', () => {
   const excerpt = passage(score, 1.5, 3.5)
   assert.deepEqual(excerpt.notes, [

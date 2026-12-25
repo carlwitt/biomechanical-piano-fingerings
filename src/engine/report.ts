@@ -28,6 +28,7 @@ export function rows(result: Result) {
     return {
       pitch: n.pitch, name: pitchName(n.pitch), time: n.start, input, hit, assignment,
       transfer: hit && landing(result, hit),
+      contact: hit && result.contacts.readings.get(hit),
       pedal: hit ? pedalAt(result.pedaling.events, hit.start) : -1,
       voices: input ? result.score.unisons?.[input.id] ?? 1 : 0,
       onset: hit && input ? (hit.start - input.start) * 1000 : null,
@@ -42,13 +43,14 @@ export function rows(result: Result) {
 }
 
 export function asCsv(result: Result) {
-  const header = 'pitch,note,input_start_s,input_end_s,input_velocity,planned_finger,played_finger,output_start_s,output_end_s,output_velocity,onset_error_ms,duration_error_ms,sounding_error_ms,status,voices,pedal_at_strike,pedal_number,transfer_0_100'
+  const header = 'pitch,note,input_start_s,input_end_s,input_velocity,planned_finger,played_finger,output_start_s,output_end_s,output_velocity,onset_error_ms,duration_error_ms,sounding_error_ms,status,voices,pedal_at_strike,pedal_number,estimated_force_N,estimated_moment_Nm,edge_margin_mm,offset_loss_fraction,contact_drift_mm,transfer_0_100'
   const lines = rows(result).map(r => [
     r.pitch, r.name, r.input?.start.toFixed(5), r.input?.end.toFixed(5), r.input?.velocity,
     digit(r.assignment), digit(r.hit), r.hit?.start.toFixed(5), r.hit?.end.toFixed(5),
     r.hit?.velocity, r.onset?.toFixed(3), r.duration?.toFixed(3), r.sounding?.toFixed(3),
     !r.input ? 'extra' : r.hit ? 'matched' : 'missed', r.voices, r.hit ? (r.pedal < 0 ? 'up' : 'down') : '',
-    r.pedal < 0 ? '' : r.pedal + 1, r.transfer?.value,
+    r.pedal < 0 ? '' : r.pedal + 1, r.contact?.forceN.toFixed(4), r.contact?.momentNm.toFixed(5),
+    r.contact?.marginMm.toFixed(3), r.contact?.lostFraction, r.contact?.driftMm.toFixed(3), r.transfer?.value,
   ].join(','))
   return [header, ...lines, ''].join('\r\n')
 }

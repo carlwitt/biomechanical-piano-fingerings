@@ -46,7 +46,7 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap)
         r.viability.peaks[part].value.toFixed(1) + ' / ' + r.viability.bounds[part]).join(' · ')
       const values = [entry.label, r.quality.matched + ' / ' + r.score.notes.length,
         String(r.quality.extra.length), r.viability.maxCollision.toFixed(2), acceleration,
-        r.quality.timing == null ? '—' : r.quality.timing.toFixed(1),
+        [r.quality.timing, r.quality.duration, r.quality.velocity].map(v => v?.toFixed(1) ?? '—').join(' / '),
         !entry.grade.possible ? 'Checks failed' : entry.grade.sharedShortfallMs
           ? 'Shared holds ' + entry.grade.sharedShortfallMs + ' ms short' : 'Checks passed',
         entry.grade.possible ? entry.grade.comfort.toFixed(1) : '—']

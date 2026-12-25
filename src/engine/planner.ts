@@ -191,7 +191,13 @@ export function alternativePlans(notes: Source[], settings: Settings, pedal: Ped
   pins?: PinMap, unisons?: Record<number, number>): Plan[] {
   if (!Number.isSafeInteger(beamWidth) || beamWidth < 1)
     throw Error('Search width must be a positive whole number.')
-  return searchPlans(notes, settings, pedal, beamWidth, true, pins, true, unisons).map(reconstruct)
+  try {
+    return searchPlans(notes, settings, pedal, beamWidth, true, pins, true, unisons).map(reconstruct)
+  } catch (e) {
+    // A pin can be reachable in the ordinary beam but pruned in this one.
+    if (e instanceof NoPath) return []
+    throw e
+  }
 }
 
 export function pinnedPlan(notes: Source[], settings: Settings, pedal: PedalSpan[], pins: PinMap) {
@@ -259,7 +265,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
     const incoming = [...new Map(group.map(n => [n.pitch, n])).values()]
       .sort((a, b) => b.velocity - a.velocity)
     const damper = pedal.find(p => p.start < time - .05 && p.end >= time)
-    for (const previous of beam) {
+    for (const [prefix, previous] of beam.entries()) {
       const ending = sharedChords && previous.held.filter(n => sharedChords.has(n.id) &&
         n.end <= time + .010 && n.end > time - .12 && (!damper || n.end > damper.end))
       const ringing = previous.held.filter(n => n.end > time + .010 && !incoming.some(m => m.pitch === n.pitch))
@@ -333,7 +339,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
               travel += proposal.travel
               for (const n of proposal.additions) {
                 const from = previous.contacts[slotFor(n)]
-                if (predict && from) transfer += transferCost(from, n)
+                if (predict && from) transfer += transferCost(from, n, distinct)
                 // Give a finger room to lift, especially on legato passages.
                 const repeat = previous.added.find(h => h.side === n.side && h.finger === n.finger)
                 if (repeat && repeat.pitch !== n.pitch) {
@@ -387,7 +393,9 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
                 cost += (140 - gap) ** 2 / 160
               }
             }
-            const signature = distinct ? (previous.signature ?? '') + ';' +
+            // Each retained prefix is already unique. Its index identifies
+            // the complete path without copying an ever-growing string.
+            const signature = distinct ? prefix + ';' +
               added.map(n => n.id + ':' + slotFor(n)).join(',') : undefined
             const contacts = previous.contacts.slice()
             for (const n of added) contacts[slotFor(n)] = n

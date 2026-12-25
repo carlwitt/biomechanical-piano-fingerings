@@ -5,6 +5,7 @@ import { readMidi, writeMidi } from '../src/engine/midi.ts'
 import { readMusicXML, markedXML, notationFor } from '../src/engine/musicxml.ts'
 import { assess, simulateFingering, choicesOf, importedFingers } from '../src/engine/ergonomics.ts'
 import { asCsv, peakTransfer, pedalCsv } from '../src/engine/report.ts'
+import { action } from '../src/engine/contact.ts'
 import { pedalReference } from '../src/engine/pedal.ts'
 import { TRANSFER_REFERENCE, TRANSFER_WINDOW } from '../src/engine/transfer.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
@@ -43,7 +44,8 @@ async function run() {
   const transfer = peakTransfer(result)
   await writeFile(report, JSON.stringify({
     piece: score.name, settings: result.settings, samplesPerSecond: HZ,
-    evaluation, automatic: reference,
+    evaluation, automatic: reference, search: result.search,
+    contact: { action, ...result.contacts.summary },
     unisons: score.unisons ?? {},
     pedal: { referenceSeconds: pedalReference, ...result.pedaling },
     transfer: { windowSeconds: TRANSFER_WINDOW, referenceMps2: TRANSFER_REFERENCE,
@@ -71,7 +73,9 @@ async function run() {
   if (score.duplicates) console.log('Skipped ' + score.duplicates + ' duplicate zero-length note events')
   console.log(quality.matched + '/' + score.notes.length + ' attacks matched, ' + quality.extra.length + ' extra')
   if (quality.matched) console.log('Mean absolute errors in ms — onset ' +
-    quality.timing!.toFixed(3) + ', duration ' + quality.duration!.toFixed(3))
+    quality.timing!.toFixed(3) + ', duration ' + quality.duration!.toFixed(3) + ', velocity ' + quality.velocity!.toFixed(3) + ' MIDI units')
+  console.log(result.search.fingerings + ' distinct fingerings · MIDI error ' + quality.fidelityError.toFixed(4) +
+    ' · contact deduction ' + evaluation.contactPenalty.toFixed(2) + ' pts')
   console.log('Wrist travel ' + (measures.travel / 1000).toFixed(3) + ' m')
   const peak = measures.overlaps.reduce((max, o) => Math.max(max, o.mm), 0)
   console.log(measures.overlaps.length + ' overlap intervals, maximum penetration ' + peak.toFixed(2) + ' mm')

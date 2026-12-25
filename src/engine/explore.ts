@@ -1,5 +1,5 @@
 import { alternativePlans, type Plan } from './planner.ts'
-import { choosePlan, planningSettings, simulate, type Result } from './simulate.ts'
+import { solve, planningSettings, simulate, type Result } from './simulate.ts'
 import type { PinMap, Score, Settings } from './types.ts'
 
 export type Candidate = { signature: string; baseline: boolean; result: Result }
@@ -46,11 +46,11 @@ export function* explore(score: Score, settings: Settings, beamWidth: number, ex
   const selected = pinsFor(score, fixed)
   const pins = Object.keys(selected).length ? selected : undefined
   const proposalSettings = planningSettings(settings)
-  const baseline = choosePlan(score, settings, pins)
-  const signature = fingeringSignature(baseline)
+  const baseline = solve(score, settings, pins)
+  const signature = fingeringSignature(baseline.solution)
   if (!seen.has(signature)) {
     seen.add(signature)
-    yield { signature, baseline: true, result: simulate(score, settings, baseline) }
+    yield { signature, baseline: true, result: baseline }
   }
   let count = 0
   for (const proposal of alternativePlans(score.notes, proposalSettings, score.pedal, beamWidth, pins, score.unisons)) {
@@ -70,7 +70,7 @@ export function compareCandidates(a: Candidate, b: Candidate) {
     r.viability.collisionFrames,
     r.viability.accelerationFrames + r.viability.angularViolations,
     r.quality.sharedShortfallMs,
-    r.quality.timing ?? Infinity,
+    r.quality.fidelityError,
     r.solution.effort,
   ]
   const left = values(a), right = values(b)

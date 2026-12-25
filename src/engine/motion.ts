@@ -1,10 +1,10 @@
 import { DOF, neutral, Rig, padRadius, limits, rad } from './hand.ts'
 import type { Chain, NativeLink } from './hand.ts'
-import { keyFor, ON, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
+import { keyFor, OFF, ON, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
 import { clearanceTime, MIN_HOLD } from './transfer.ts'
 import type { Pad, Key } from './keyboard.ts'
 import { clamp, mix, smooth, sign } from './types.ts'
-import type { Point, Side, Wrist, Fingering, PedalSpan } from './types.ts'
+import type { Point, Side, Wrist, Fingering, PedalSpan, Source } from './types.ts'
 import type { Plan, Anchor } from './planner.ts'
 
 export interface Gesture {
@@ -58,12 +58,24 @@ export function motionFor(
     nextTouches.set(n.pitch, n.start - ON * strokeTime(n.velocity))
   }
   const tracks: Gesture[][] = Array.from({ length: 5 }, () => [])
-  let oppositeThumb: Fingering | undefined
+  // During a thumb crossing, choose both targets together. Keep the
+  // releasing thumb near the lip and give the incoming pad room behind it.
+  const thumbDepth = new Map<number, number>()
+  let previous: Fingering | undefined
   for (const n of plan.assignments) {
-    if (n.side !== side) {
-      if (n.finger === 1) oppositeThumb = n
-      continue
+    if (n.finger !== 1) continue
+    if (previous && previous.side !== n.side && previous.end >= n.start - ON * strokeTime(n.velocity)) {
+      const other = keyFor(previous.pitch)!, key = keyFor(n.pitch)!
+      const crossing = (other.x - key.x) * sign(n.side)
+      if (!key.black && !other.black && crossing > 0 && crossing <= WIDTH) {
+        thumbDepth.set(previous.id, -3)
+        thumbDepth.set(n.id, SHARP_FRONT + 2 * padRadius(1, scale))
+      }
     }
+    previous = n
+  }
+  for (const n of plan.assignments) {
+    if (n.side !== side) continue
     const key = keyFor(n.pitch)!,
       stroke = strokeTime(n.velocity),
       contact = n.start - ON * stroke
@@ -71,22 +83,12 @@ export function motionFor(
       prev = track.at(-1)
     if (prev) prev.lift = Math.min(prev.lift, contact - clearanceTime(prev.note, n))
     const lift = Math.min(maxLifts.get(n.id) ?? Infinity, n.end + 0.012)
-    // When the two thumbs cross on neighboring naturals, place the
-    // incoming pad closer to the fallboard. The outgoing thumb can then
-    // release at the front of its key without displacing the other hand.
-    let contactZ: number | undefined
-    if (n.finger === 1 && !key.black && oppositeThumb && oppositeThumb.end >= contact) {
-      const other = keyFor(oppositeThumb.pitch)!
-      const crossing = (other.x - key.x) * sign(side)
-      if (!other.black && crossing > 0 && crossing <= WIDTH)
-        contactZ = SHARP_FRONT + 2 * padRadius(n.finger, scale)
-    }
     track.push({
       note: n,
       key,
       stroke,
       contact,
-      contactZ,
+      contactZ: thumbDepth.get(n.id),
       lift,
       surface: key.top + padRadius(n.finger, scale),
       release: 0.04,
@@ -171,6 +173,34 @@ export function motionFor(
         g.deep = true
     }
   return { side, scale, anchors, tracks, controls: [] }
+}
+
+// Try the written release before accepting a convenient early lift. Preserve
+// the key's return interval and never ask one finger for simultaneous contacts.
+// IK and measured replay decide whether the longer holds are viable together.
+export function restoreHolds(motions: HandMotion[], notes: Source[]) {
+  const gestures = motions.flatMap(m => m.tracks.flat())
+  const ends = new Map(notes.map(n => [n.id, n.end]))
+  const nextKey = new Map<number, number>()
+  const latest = new Map<number, number>()
+  for (const g of gestures.sort((a, b) => b.note.start - a.note.start)) {
+    latest.set(g.note.id, (nextKey.get(g.note.pitch) ?? Infinity) - .008)
+    nextKey.set(g.note.pitch, g.contact)
+  }
+  let changed = false
+  for (const m of motions) for (const track of m.tracks) {
+    for (const [i, g] of track.entries()) {
+      const end = ends.get(g.note.id)
+      if (end === undefined || g.lift < g.note.start + MIN_HOLD) continue
+      const lift = Math.min(end + OFF * .04, latest.get(g.note.id)!,
+        (track[i + 1]?.contact ?? Infinity) - .008)
+      if (lift <= g.lift + 1 / HZ) continue
+      g.lift = lift
+      g.release = clamp((lift - g.note.start - .4 * g.stroke) / 1.1, .018, .04)
+      changed = true
+    }
+  }
+  return changed
 }
 
 function upperBound<T>(array: T[], t: number, when: (element: T) => number) {

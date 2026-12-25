@@ -11,18 +11,44 @@
     "possible": true,
     "reason": "",
     "sharedShortfallMs": 0,
-    "handComfort": 73.2,
+    "fidelityError": 0.0497,
+    "contactPenalty": 1.3431355818255073,
+    "handComfort": 72.3,
     "pedalPenalty": 0,
-    "comfort": 73.2
+    "comfort": 72.3
   },
   "automatic": {
     "failed": [],
     "possible": true,
     "reason": "",
     "sharedShortfallMs": 0,
-    "handComfort": 73.2,
+    "fidelityError": 0.0497,
+    "contactPenalty": 1.3431355818255073,
+    "handComfort": 72.3,
     "pedalPenalty": 0,
-    "comfort": 73.2
+    "comfort": 72.3
+  },
+  "search": {
+    "fingerings": 3,
+    "restored": true,
+    "adjusted": false
+  },
+  "contact": {
+    "action": {
+      "resistanceN": 0.5,
+      "massKg": 0.05,
+      "momentReferenceNm": 0.1,
+      "offsetMm": 4,
+      "directions": 16
+    },
+    "forcePeakN": 1.0643691076846815,
+    "momentPeakNm": 0.07284579475618415,
+    "maxDriftMm": 26.022081117055325,
+    "minMarginMm": 0.6058623123385161,
+    "vulnerable": 28,
+    "momentPenalty": 1.0959605312682605,
+    "stabilityPenalty": 0.24717505055724684,
+    "penalty": 1.3431355818255073
   },
   "unisons": {},
   "pedal": {
@@ -39,10 +65,10 @@
     "windowSeconds": 0.12,
     "referenceMps2": 20,
     "peak": {
-      "frame": 4374,
-      "part": 25,
-      "value": 69,
-      "seconds": 12.15
+      "frame": 6304,
+      "part": 19,
+      "value": 50,
+      "seconds": 17.511111111111113
     }
   },
   "handModel": "MyoSim 0.2.5 / MyoHand (kinematics)",
@@ -53,8 +79,8 @@
     "collisionFree": true,
     "accelerationBounded": true,
     "angular": {
-      "finger": 880.0000000000025,
-      "wrist": 171.16692928654714,
+      "finger": 872.7682175137788,
+      "wrist": 123.59676154396624,
       "fingerLimit": 1000,
       "wristLimit": 350
     },
@@ -65,22 +91,22 @@
     "accelerationFrames": 0,
     "peaks": {
       "digit": {
-        "value": 76.33128356933594,
+        "value": 74.77896118164062,
         "part": 19,
-        "frame": 4363,
-        "seconds": 12.119444444444444
+        "frame": 6290,
+        "seconds": 17.47222222222222
       },
       "palm": {
-        "value": 29.055824279785156,
+        "value": 25.130327224731445,
         "part": 32,
-        "frame": 4368,
-        "seconds": 12.133333333333333
+        "frame": 6294,
+        "seconds": 17.483333333333334
       },
       "wrist": {
-        "value": 19.560531616210938,
-        "part": 16,
-        "frame": 2904,
-        "seconds": 8.066666666666666
+        "value": 23.655075073242188,
+        "part": 33,
+        "frame": 6294,
+        "seconds": 17.483333333333334
       }
     },
     "bounds": {
@@ -88,14 +114,15 @@
       "palm": 30,
       "wrist": 25
     },
-    "maxAcceleration": 76.33128356933594,
+    "maxAcceleration": 74.77896118164062,
     "overlaps": []
   },
   "midi": {
     "matched": 89,
-    "timing": 0.002377676071956228,
-    "sounding": 9.004458388521362,
-    "duration": 9.004458388521364,
+    "fidelityError": 0.0497,
+    "timing": 0.005602666653810772,
+    "sounding": 0.1394854297834046,
+    "duration": 0.1394854297834046,
     "velocity": 0.0449438202247191,
     "sharedShortfallMs": 0,
     "inputs": 89,

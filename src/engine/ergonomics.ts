@@ -1,6 +1,8 @@
-import { choosePlan, simulate, type Result } from './simulate.ts'
+import type { Plan } from './planner.ts'
+import { solve, simulate, type Result } from './simulate.ts'
 import { fitsPin, handOnly, requiredHand, sides } from './types.ts'
 import type { Score, Settings, PinMap } from './types.ts'
+import { assess, compareGrades } from './assessment.ts'
 export { assess, choicesOf } from './assessment.ts'
 
 // A previously exported suggestion may have been computed with a different
@@ -27,7 +29,13 @@ export function simulateFingering(score: Score, settings: Settings, pins: PinMap
       automatic.settings.lockStaffHands !== settings.lockStaffHands)
   )
     automatic = undefined
-  const baseline = automatic?.solution ?? choosePlan(score, settings)
+  automatic ??= simulate(score, settings)
+  return editPlan(score, settings, pins, automatic.solution, automatic)
+}
+
+// A browser worker can reuse just the automatic plan. Transferring all the
+// poses back would duplicate both hands' 360 Hz trajectories on every edit.
+export function editPlan(score: Score, settings: Settings, pins: PinMap, baseline: Plan, automatic?: Result) {
   const matches =
     baseline.assignments.length === score.notes.length &&
     baseline.assignments.every((n) => {
@@ -35,22 +43,32 @@ export function simulateFingering(score: Score, settings: Settings, pins: PinMap
       return !f || fitsPin(n, f)
     })
   if (matches) return automatic ?? simulate(score, settings, baseline)
-  const next = choosePlan(score, settings, pins)
+  const trial = solve(score, settings, pins)
+  const next = trial.solution
   // Scoring a full edit should keep the untouched hand's releases and
   // wrist path. A new beam can shorten unrelated holds even with all
   // fingers fixed. Replay both hands together to verify the combined path.
-  if (score.notes.every(n => pins[n.id]?.finger)) {
+  if (score.notes.every((n) => pins[n.id]?.finger)) {
     for (const side of sides) {
-      const prior = baseline.assignments.filter(n => n.side === side)
-      const now = next.assignments.filter(n => n.side === side)
-      if (!prior.length || prior.length !== now.length ||
-          !prior.every((n,i) => n.id === now[i].id && n.finger === now[i].finger)) continue
-      const combined = { ...next, anchors: { ...next.anchors, [side]: baseline.anchors[side] },
-        assignments: [...prior, ...next.assignments.filter(n => n.side !== side)]
-          .sort((a,b) => a.start-b.start || a.pitch-b.pitch) }
+      const prior = baseline.assignments.filter((n) => n.side === side)
+      const now = next.assignments.filter((n) => n.side === side)
+      if (
+        !prior.length ||
+        prior.length !== now.length ||
+        !prior.every((n, i) => n.id === now[i].id && n.finger === now[i].finger)
+      )
+        continue
+      const combined = {
+        ...next,
+        anchors: { ...next.anchors, [side]: baseline.anchors[side] },
+        assignments: [...prior, ...next.assignments.filter((n) => n.side !== side)].sort(
+          (a, b) => a.start - b.start || a.pitch - b.pitch,
+        ),
+      }
       const kept = simulate(score, settings, combined)
-      if (kept.viability.passed) return kept
+      const grade = assess(kept)
+      if (grade.possible && compareGrades(grade, assess(trial)) <= 0) return kept
     }
   }
-  return simulate(score, settings, next)
+  return trial
 }

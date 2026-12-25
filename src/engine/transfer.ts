@@ -27,22 +27,27 @@ export function directionalSquared(x: number, y: number, z: number, axis?: Point
   return 0.25 * (x * x + y * y + z * z) + 0.75 * across * across
 }
 
-type Contact = { start: number; target: Point }
+type Contact = { start: number; end?: number; target: Point }
 
 // Predict demand while the beam is searching, before we have a rig trajectory.
 // A smooth rest-to-rest reach with profile 10s³ − 15s⁴ + 6s⁵ peaks at
-// (10/√3) D/T². Allow the earliest possible lift. Later releases and
-// nonzero velocities at contact are handled by replaying the actual path.
-export function transferCost(from: Contact, to: Contact & { velocity: number }) {
+// (10/√3) D/T². The distinct-path search budgets the requested hold.
+// Keep a permissive approach for paths needing a shortened or pedalled release.
+export function transferCost(from: Contact, to: Contact & { velocity: number }, preserveHold = true) {
   const a = from.target,
     b = to.target
   const contact = to.start - ON * strokeTime(to.velocity)
-  const duration = Math.max(0.01, contact - from.start - MIN_HOLD)
+  const lift = Math.max(from.start + MIN_HOLD, preserveHold ? from.end ?? 0 : 0)
+  const duration = Math.max(0.01, contact - lift)
   const distanceSquared = directionalSquared(b.x - a.x, b.y - a.y, b.z - a.z) / 1e6
   const peakSquared = ((100 / 3) * distanceSquared) / duration ** 4
   // Steep near the reference, soft saturation to keep even fast reaches
   // available and cheaper than dropping an attack.
-  const effort = (peakSquared / TRANSFER_REFERENCE ** 2) ** 2
+  // The fourth-power burst term alone barely separates moderate reaches.
+  // On the hold-aware beam also integrate squared acceleration relative
+  // to a 4 m/s² planning scale. Preserve the old permissive proposal.
+  const sustained = preserveHold && from.end != null ? peakSquared / 4 ** 2 : 0
+  const effort = sustained + (peakSquared / TRANSFER_REFERENCE ** 2) ** 2
   return (80 * effort) / (80 + effort)
 }
 

@@ -105,8 +105,12 @@ test('damper playback directives also produce printable pedal markings', () => {
 })
 
 test('Study MIDI preserves short retakes in both channels, reports, and printable MusicXML', () => {
-  const pedal = [{start:0,end:.01},{start:.02,end:.5},{start:.51,end:2}]
-  const s = readMidi(writeMidi(score.notes,pedal),'pedal study')
+  const pedal = [
+    { start: 0, end: 0.01 },
+    { start: 0.02, end: 0.5 },
+    { start: 0.51, end: 2 },
+  ]
+  const s = readMidi(writeMidi(score.notes, pedal), 'pedal study')
   const r = simulate(s)
   assert.deepEqual([r.pedaling.events.length, r.pedaling.flagged], [3, 3])
   assert.ok(assess(r).possible)

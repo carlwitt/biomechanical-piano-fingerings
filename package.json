@@ -11,6 +11,7 @@
     "test:sheet": "node tests/sheet.browser.mjs",
     "compare:transfers": "node --experimental-strip-types scripts/transfers.ts",
     "compare:scales": "node --experimental-strip-types scripts/scales.ts",
+    "compare:contacts": "node --experimental-strip-types research/scale-contacts.ts",
     "simulate": "node --experimental-strip-types scripts/simulate.ts",
     "render": "node scripts/render.mjs"
   },

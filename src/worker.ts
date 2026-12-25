@@ -1,17 +1,18 @@
 import { metrics } from './engine/stress.ts'
 import { simulate, type Result } from './engine/simulate.ts'
 import { explore, passage, type Candidate } from './engine/explore.ts'
-import { simulateFingering } from './engine/ergonomics.ts'
+import { editPlan } from './engine/ergonomics.ts'
 import type { PinMap, Score, Settings } from './engine/types.ts'
 
 type Request = { score: Score; settings: Settings } & (
   { kind?: 'simulate' } |
-  { kind: 'edits'; pins: PinMap } |
+  { kind: 'edits'; pins: PinMap; baseline: Result['solution'] } |
   { kind: 'search'; beamWidth: number; excluded: string[]; pins: PinMap } |
   { kind: 'alternatives'; start: number; end: number; beamWidth: number; excluded: string[]; pins: PinMap }
 )
 export type AlternativeReply = { kind: 'candidate'; candidate: Candidate } |
   { kind: 'complete' } | { error: string }
+export type SimulationReply = { kind: 'progress'; step: string } | { result: Result } | { error: string }
 
 function send(result: Result, message: object) {
   for (const motion of result.motions) motion.controls = []
@@ -28,7 +29,9 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       self.postMessage({ kind: 'complete' } satisfies AlternativeReply)
       return
     }
-    const result = data.kind === 'edits' ? simulateFingering(data.score, data.settings, data.pins) : simulate(data.score, data.settings)
+    const result = data.kind === 'edits' ? editPlan(data.score, data.settings, data.pins, data.baseline) :
+      simulate(data.score, data.settings, undefined, step =>
+        self.postMessage({ kind: 'progress', step } satisfies SimulationReply))
     // The full-resolution replay replaces the coarse spline in the viewer.
     send(result, { result })
   } catch (e) {

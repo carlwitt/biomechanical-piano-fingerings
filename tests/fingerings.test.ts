@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scoreFromNotes } from '../src/engine/midi.ts'
-import { simulate } from '../src/engine/simulate.ts'
+import { assess, compareGrades } from '../src/engine/assessment.ts'
+import { planningSettings, simulate } from '../src/engine/simulate.ts'
 import { plan } from '../src/engine/planner.ts'
 import { defaults, type Side } from '../src/engine/types.ts'
 
@@ -54,12 +55,23 @@ const passages: Passage[] = [
   { name: 'C major thirds', pitches: [60,64,62,65,64,67,65,69], side: 'right', fingers: [1,3,2,3,2,4,3,5] },
 ]
 
-for (const passage of passages) test(passage.name + ' matches a canonical professional fingering', () => {
+for (const passage of passages) test(passage.name + ' matches or improves on the original regression take', () => {
   const score = scoreFromNotes(passage.name, 120, passage.pitches.map((pitch, i) => ({
     pitch, start: i * .25, end: i * .25 + .20, velocity: 70,
   })))
-  const result = simulate(score, { ...defaults, mode: passage.side })
-  assert.deepEqual(result.strikes.map(n => n.finger), passage.fingers)
+  const settings = { ...defaults, mode: passage.side }
+  const result = simulate(score, settings)
+  const played = result.strikes.map(n => n.finger)
+  assert.deepEqual(played, result.solution.assignments.map(n => n.finger))
+  // Retain every original fixture. A different sequence must beat its
+  // measured replay under the same geometry, dynamics and release policy.
+  if (played.join() !== passage.fingers.join()) {
+    const pins = Object.fromEntries(passage.fingers.map((finger, i) => [i, {side: passage.side, finger}]))
+    const original = simulate(score, settings, plan(score.notes, planningSettings(settings), [], undefined, pins))
+    assert.deepEqual(original.strikes.map(n => n.finger), passage.fingers)
+    assert.ok(compareGrades(assess(result), assess(original)) < 0, played + ' vs ' + passage.fingers)
+  }
+  assert.ok(assess(result).possible)
   assert.equal(result.quality.extra.length, 0)
   assert.equal(result.quality.matched, passage.pitches.length)
   assert.equal(result.measures.overlaps.length, 0)

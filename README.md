@@ -6,47 +6,88 @@ Import a piano MIDI or MusicXML file, edit the fingering on the score and compar
 
 Open [the standalone app](dist/index.html) in a browser with WebGL 2 and Web Audio. It works offline after the build. Chrome was used for testing. Choose **Import MIDI / XML** or drop a file on the page. Press **Space** to play. Press **N** for sheet music and **S** to switch between piano roll and hand stress.
 
+The example selector includes a two-octave C major scale (right hand, ascending
+and descending) and Clair de lune bars 29–30. Selecting the scale switches to
+right-only mode; selecting the excerpt switches to both hands. The computed
+scale fingering is not necessarily the conventional fingering.
+
+While computing, **Solving fingering** shows a scrollable terminal-style log
+of actual solver stages: planning, candidate evaluation, trajectory
+optimization, collision/acceleration refinement, physical key replay and
+validation. Earlier steps remain in the list; each new computation starts
+a fresh log. These are stage announcements, not estimated percentages.
+
+Hand pins immediately move their noteheads to the matching displayed stave
+(right = top, left = lower), including hand-only pins before solving.
+Unpinning, undoing or clearing pins restores the original displayed placement.
+This is an engraving preview: it does not alter the source score, staff-lock
+policy or replay until you recompute.
+
+**Export MusicXML** in the header saves the active computed fingering with
+right-hand notes on stave 1 (top) and left-hand notes on stave 2 (lower),
+regardless of the original hand/staff placement. Imported MusicXML retains
+its notes, rhythm, ties, directions and chord grouping; cross-staff chords
+can remain cross-staff. MIDI uses generated notation with preserved
+performance timing. The existing score-toolbar **MusicXML** button still
+saves the displayed finger edits without redistributing staves. The new
+export uses the active computed result, not unapplied edits, and reports
+an error if a note has no computed assignment.
+
 | Input | Interactive scene with sound | Annotated MusicXML | Measured MIDI | Verification |
 | --- | --- | --- | --- | --- |
 | [Five fingers in C](examples/study.musicxml) | [Open score](examples/study.simulated.html) | [Score](examples/study.simulated.musicxml) | [MIDI](examples/study.simulated.mid) | [CSV](examples/study.simulated.csv) · [Checks](examples/study.simulated.checks.json) |
 | [Étude](examples/etude.mid) | [Open replay](examples/etude.simulated.html) | [Score](examples/etude.simulated.musicxml) | [MIDI](examples/etude.simulated.mid) | [CSV](examples/etude.simulated.csv) · [Checks](examples/etude.simulated.checks.json) |
 | [Clair de lune](examples/clair-de-lune-claude-debussy.mid) | [Open replay](examples/clair-de-lune-claude-debussy.simulated.html) | [Score](examples/clair-de-lune-claude-debussy.simulated.musicxml) | [MIDI](examples/clair-de-lune-claude-debussy.simulated.mid) | [CSV](examples/clair-de-lune-claude-debussy.simulated.csv) · [Pedal](examples/clair-de-lune-claude-debussy.simulated.pedal.csv) · [Checks](examples/clair-de-lune-claude-debussy.simulated.checks.json) |
-| [Bars 29–30, MIDI](examples/clair-de-lune-bars-29-30.mid) | [Open excerpt](examples/clair-de-lune-bars-29-30.simulated.html) | [Score](examples/clair-de-lune-bars-29-30.simulated.musicxml) | [MIDI](examples/clair-de-lune-bars-29-30.simulated.mid) | [CSV](examples/clair-de-lune-bars-29-30.simulated.csv) · [Pedal](examples/clair-de-lune-bars-29-30.simulated.pedal.csv) · [Checks](examples/clair-de-lune-bars-29-30.simulated.checks.json) |
 | [Bars 29–30, Dorico](examples/clair-de-lune-bars-29-30.musicxml) | [Open at the shared G4](examples/clair-de-lune-bars-29-30.score.simulated.html#note=41) | [Score](examples/clair-de-lune-bars-29-30.score.simulated.musicxml) | [MIDI](examples/clair-de-lune-bars-29-30.score.simulated.mid) | [CSV](examples/clair-de-lune-bars-29-30.score.simulated.csv) · [Checks](examples/clair-de-lune-bars-29-30.score.simulated.checks.json) |
 
-The interactive HTML files embed the original input and solve the performance locally. MIDI replays open in Hand stress. MusicXML replays open on the score. The MIDI excerpt covers 1:39.193–1:45.738 of the supplied file, counting the opening 9/8 measure as bar 1. Its notes and pedal spans are clipped to those boundaries.
+The interactive HTML files embed the original input and solve the performance locally. MIDI replays open in Hand stress. MusicXML replays open on the score.
 
-## Shared G4 in bar 30
+## Inspect the two measures of Clair de lune
 
-[Open bar 30 at G4](examples/clair-de-lune-bars-29-30.score.simulated.html#note=41). In the Dorico MusicXML, voices 2 and 3 write a sixteenth and an eighth on G4 at the same instant. At the default 120 BPM the notes begin at 3.000 s and end at 3.125 s and 3.250 s. Both are on the lower staff. With **Staff lock** on, the left thumb holds G4 until 3.250 s. The right thumb reaches farther back on F4 during the change, leaving room for the left thumb to lift. The right hand sustains B♭4 and D♭5 to 3.750 s. Turning the lock off gives the G4 to the right index. Both solutions cover the longer voice with one press. The annotated score retains all 59 pitched notes and the replay and MIDI contain 58 attacks.
+[Open the descent](examples/clair-de-lune-bars-29-30.score.simulated.html#note=19) · [Compare 3–2–3 with 1–2–3](examples/clair-de-lune-bars-29-30.score.transfer.html) · [Measurements](research/transfer.md)
 
-Click either notehead or the shared L1 label to edit that one fingering. The report shows **G4 ×2**. The suffix `#note=41` selects the 41st attack in playback order. The Dorico file contains no pedal directions. Its replay uses the score's own timing and stays separate from the MIDI excerpt.
+The supplied MusicXML numbers the measures 1 and 2. At 72 BPM, A♭3–F3–D♭3 starts on count 7 in measure 1. Change the first note from 3 to 1 and choose **Score fingering** to test it with the other 57 choices held fixed. Left-hand load across the three notes drops from 46.56 to 39.69. Peak transfer drops from 66 to 33.
 
-## Inspect the transfer at 0:00.554
-
-[Compare the two motions](examples/clair-de-lune-bars-29-30.transfer.html) · [Open the revised 3D replay at the landing](examples/clair-de-lune-bars-29-30.simulated.html#t=0.554) · [Model and measurements](research/transfer.md)
-
-In the MIDI excerpt, only F3 changes. The left index holds D♭3 for 180 ms and the thumb plays F3. The earlier solution released D♭3 after 48 ms. Both solutions play all 58 attacks. The transfer reading at the F3 strike falls from 77 to 14 out of 100. To check the old motion in 3D, select F3 in **Sheet music**, type **L** then **2** and choose **Score fingering**. In **Fingering report**, click the transfer reading in that row. **Solve free notes** would let the solver change the preceding finger too.
+[Open the shared G4](examples/clair-de-lune-bars-29-30.score.simulated.html#note=41) at measure 2, count 4. Both voices are written on the lower staff. The left thumb holds the key once from 5.000 to 5.417 s. The score retains all 59 pitched notes. The replay and measured MIDI contain 58 attacks. The score has no pedal directions. Individual holds and dynamics still vary. In particular, the crossing F4 at 5.417 s is very soft in the simulation.
 
 ## Edit and compare fingerings
+
+**Hand L / R** pins just the hand on the selected note. Use **Shift+L** or **Shift+R** for the same action. You can make a single exception while Staff lock stays on. A marker such as **R·** waits for **Solve free notes** or Enter to choose the finger. A hollow dot marks a hand pin after solving. A solid dot marks a fixed finger. Click the selected hand again to release it. Hand pins persist in Keyform MusicXML comments.
+
+The score uses plain digits for the right hand on the upper staff and the left hand on the lower staff. Cross-staff choices include a letter, such as **R5** on the lower staff.
 
 **Staff lock** starts on. In two-hand mode the solver assigns every upper-staff note to the right hand and every lower-staff note to the left, even across clef changes or crossed pitches. This applies to the automatic solution, manual edits and alternative searches. Switch it in **Sheet music** or use **Assign hands by staff** in **Model settings**. Switching recomputes the fingering and keeps your position, selection and pins. If an existing pin conflicts with the lock, unpin the note or switch the lock off.
 
 MusicXML uses the written grand staff, or the order of two single-staff parts. A single staff uses the clef as a hint. A simultaneous unison printed on both staves needs one key press and permits either hand. With MIDI, the first two-hand solution sets the generated staves for subsequent edits. **Left only** and **Right only** take precedence over Staff lock.
 
 1. In **Sheet music** (N), click a notehead or its colored label. The selected notehead and label turn violet. Other sounding labels use pale lavender. Type **1–5** to pin a finger, with 1 for the thumb and 5 for the little finger. A dot marks a pin. You can also pin an existing suggestion by typing the same number. After selecting a note, use **← / →** to step through individual chord tones.
-2. The letter beside the pitch shows the hand for number entry. To change hands, turn off **Staff lock** and type **L** or **R** before the digit, for example **L** then **3**. You can also tap the hand and finger on screen.
+2. The letter beside the pitch shows the hand for number entry. To change hands freely throughout the score, turn off **Staff lock** and type **L** or **R** before the digit, for example **L** then **3**. You can also tap the hand and finger on screen.
 3. **Enter** or **Solve free notes** keeps the pins and replans every unpinned note. **Search** compares additional solutions with the same constraints. **Use best** chooses among feasible results that respect the pins. It first minimizes missing sound on keys shared by several voices, then maximizes comfort. The displayed point difference stays relative to the overall best tested on the piece. Search is finite and cannot prove optimality or impossibility for a human player.
-4. **Score fingering** checks the entire displayed assignment. For example, change D4 in bar 1 of **Five fingers in C** from R2 to R4. With the other digits unchanged, this changes the score from 75.6 to 73.2. **Solve free notes** can give a different result because it can change the other digits.
+4. **Score fingering** checks the entire displayed assignment. For example, change D4 in bar 1 of **Five fingers in C** from R2 to R4. With the other digits unchanged, this changes the comfort score from 70.6 to 67.3. **Solve free notes** can give a different result because it can change the other digits.
 5. **Delete**, **Backspace**, **0** or **Unpin** releases the selected note. **Undo** reverses the last pin edit. **Clear pins** removes all constraints and restores the original automatic run. **MusicXML** saves the displayed draft and pin choices. **Export MIDI** saves the key events of the loaded replay.
 
 **Possible** requires a one-to-one match of all attacks within 60 ms, correct fingers, no extras, valid joint coordinates, no detected penetrations and acceleration within the configured limits. **Impossible in model** means the ordered-finger search or simulation failed under these conditions. It leaves the draft visible and keeps the previous replay. Test this by pinning the opening C3 and G3 to the same finger.
 
-The ergonomics score is a relative indicator from 0 to 100. Higher means lower load. At every sample for each participating hand, take the largest stretch, rotation and transfer fractions across its regions and the largest acceleration divided by that region’s limit. Use the root mean square (RMS) for stretch, rotation and acceleration. Use the fourth power mean for transfer so short bursts count more. The combined load is the sum of the three RMS values and twice the transfer mean, divided by five. Hand comfort is 100 × (1 − load), clipped to 0–100. The displayed score subtracts the pedal deduction with a floor of zero. Feasibility takes precedence. The scale has no clinical calibration. Check the note report for hold, sounding-duration, velocity and timing differences even when the result is possible.
+The ergonomics score is a relative indicator from 0 to 100. Higher means lower load. At every sample for each participating hand, take the largest stretch, rotation and transfer fractions across its regions and the largest acceleration divided by that region’s limit. Use the root mean square (RMS) for stretch, rotation and acceleration. Use the fourth power mean for transfer so short bursts count more. The combined load is the sum of the three RMS values and twice the transfer mean, divided by five. Hand comfort is 100 × (1 − load) minus the contact deductions below, clipped to 0–100. The displayed score subtracts the pedal deduction with a floor of zero. Feasibility takes precedence. The scale has no clinical calibration. Check the note report for hold, sounding-duration, velocity and timing differences even when the result is possible.
+
+### How replays are ranked
+
+Automatic search, score edits and passage comparisons use the same order. First the replay must pass the attack, finger and motion checks. Next minimize missing sustain on shared keys. Then minimize **MIDI error**. Ties go to the highest comfort. An edit that feels easier can rank lower if it shortens notes or changes dynamics.
+
+MIDI error uses measured output. For each note ignore the first 1/360 second of absolute onset, hold and sounding-duration error, and the first two MIDI velocity steps. Divide the excesses by 10 ms for onset, 20 ms for each duration and 5 steps for velocity. Add their squares, giving the two durations half weight each. Take the square root of the mean across notes and round to four decimal places. A score of zero means that the errors are within tolerance. The separate mean absolute errors in the report include the full deviations. Pedal sustain can cover a shortened sound while a physical hold discrepancy remains.
+
+### Key force and contact stability
+
+The **Fingering report** and CSV show per-attack estimates. Contact readings come from the pad or capsule that actually triggered the key. They have no effect on the generated MIDI for a fixed trajectory.
+
+- **Force** estimates the equivalent constant force needed to reach the observed key speed at the attack sensor. At the front, use `0.5 N + 0.05 kg × speed² / (2 × 0.68 × dip)` with dip in metres and speed equal to dip divided by the sensed stroke time. Multiply by the ratio of the front and contact lever arms about the pivot.
+- **Moment** is the largest absolute external moment of this vertical load about the four modeled axes of the striking digit, in N·m. Divide by 0.1 N·m and cap at one for scoring.
+- **Margin** is the distance from the contact to the closest key edge, including the notches of a natural. **Loss** is the fraction of 16 evenly spaced horizontal offsets at a 4 mm radius that leave the intended key at attack. **Drift** is the largest horizontal displacement of the same finger’s contact from that point while the key is at least 68% down. It is reported separately.
+- The RMS normalized moment and RMS loss fraction across attacks each deduct up to two points. These engineering assumptions bound the influence of uncalibrated estimates. A placement probe tests the surface under a shifted point. It cannot establish the probability of a missed strike, or measure friction, muscle activation or tendon stress.
 
 ### Sustain pedal
 
-[Inspect pedal changes on the score](examples/clair-de-lune-bars-29-30.simulated.html#sheet) · [Press timings](examples/clair-de-lune-bars-29-30.simulated.pedal.csv)
+[Inspect pedal changes on the score](examples/clair-de-lune-claude-debussy.simulated.html#sheet) · [Press timings](examples/clair-de-lune-claude-debussy.simulated.pedal.csv)
 
 The pedal line follows the score, piano roll and stress plots. The illuminated Sustain label indicates the current state. Select a bracket on the score to seek to its press. Open **Pedal** in the sheet or fingering report to inspect the down and up times, preceding lift, interval between presses and timing flags. Select a row to jump to the press or save a separate CSV. The note CSV also records the pedal state and press number at each measured strike.
 
@@ -54,7 +95,7 @@ The app preserves the supplied timing. MIDI output writes CC64 on both hand chan
 
 The soft references are 80 ms down, 40 ms up and 180 ms between successive depressions. For each measure of time `t` below its reference `r`, the cost is `(1 − t/r)²`. Lift cost has half weight because a short CC64 gap can encode a notated retake. Only the largest of the three costs per press counts. A clipped hold in a passage preview incurs no short-press cost. Sum the costs into `S`. For a performance of `T` seconds, using a minimum of one second and excluding the replay tail, the deduction is `10 S / (S + 0.5 T)`, rounded to tenths. It affects all fingerings of the same input equally and does not change feasibility.
 
-In the supplied MIDI excerpt the 1.515 ms opening press and two 1.515 ms lifts reduce 54.7 hand points to 50.5. The full MIDI has 61 flagged presses out of 65, mostly very short controller gaps. These settings flag unusual event timing. They cannot establish how quickly a player's foot actually moved.
+The full MIDI has 61 flagged presses out of 65, mostly very short controller gaps. These settings flag unusual event timing. They cannot establish how quickly a player's foot actually moved.
 
 ### MusicXML support
 
@@ -73,12 +114,14 @@ For MIDI, the app generates a two-staff score from the planned hands, using the 
 - Mint represents the left hand and orange the right. Fingers are numbered from thumb (1) to little finger (5). The skeleton toggle reveals the links underneath the hand shells.
 - Open **Model settings** to solve again for one hand or change the **MyoHand scale**. Both hands scale independently of the piano.
 - **Fingering report** compares intended and observed events. Click a row to jump to the strike. Select its **Transfer** reading to zoom in on the actual striking fingertip. A filter isolates missed notes, extra strikes and sounding duration differences above 100 ms. The CSV includes all rows, with the fingertip reading in `transfer_0_100`. A missed note leaves this field blank.
-- **Alternatives** explores a passage selected by start/end time in seconds. Compare the passage default with three distinct alternatives per search, inspect changed fingers note by note, and preview any candidate in the scene. The comparison shows independently replayed note matches, extras, overlap, acceleration and onset error. **Search further** doubles the retained search paths per onset (starting at 28) while keeping completed results. **Stop search** cancels remaining work without discarding completed comparisons.
+- **Alternatives** explores a passage selected by start/end time in seconds. Compare the passage default with three distinct alternatives per search, inspect changed fingers note by note, and preview any candidate in the scene. The comparison shows independently replayed note matches, extras, overlap, acceleration and mean onset, hold and velocity errors. **Search further** doubles the retained search paths per onset (starting at 28) while keeping completed results. **Stop search** cancels remaining work without discarding completed comparisons.
 - **Export MIDI** saves the physical key strikes and releases, including any unintended events. The piano roll shows measured strikes, marks extras in red and outlines missed input notes in red.
 
 Alternative previews play an isolated passage from time zero. The default fingering is recomputed for the same clipped notes and pedal spans as its alternatives. **Return to full piece** restores the original replay. Export and reporting follow the current preview. Entry and exit transitions require a full-piece check.
 
 ## Reading the hand maps
+
+The five traces use **measure.count**. In 9/8 the grid counts eighth notes, with accents on 1, 4 and 7. Bold vertical lines mark the bar boundaries. The ruler tracks the score’s tempo changes. Collision remains a live map and validation check.
 
 The six maps show both hands from above. Each uses the same fixed layout so you can follow a segment while the hand moves in 3D. Each hand has 17 selectable regions. The three thumb segments start at the CMC, MCP and IP joints. The other fingers use MCP, PIP and DIP joints from base to tip. The last two regions are the palm and wrist.
 
@@ -103,7 +146,7 @@ Collision checks use capsule approximations of the links, palm and wrist. Direct
 ## How it works
 
 1. **MIDI.** The reader merges type 0 or 1 tracks on a common tempo map, retaining absolute time, pitch, velocity and key release. It accepts ticks per quarter note. It counts and excludes zero-tick notes only when a longer event has exactly the same pitch and onset. Input limits are 8 MB, 10,000 notes and 10 minutes.
-2. **Optimization.** The planner groups attacks within 12 ms and searches ordered finger assignments, normally retaining up to 14 states per group. For a shared hold the automatic search keeps up to 96 states from one second before the attack to 350 ms after the release. A fast reach model ranks proposed wrist placements using posture, time available to travel, finger order, span and held notes. The search can release notes early or spread a wide pedaled chord by up to 48 ms on either side of the onset. A pinned search requires the specified fingers and a complete chord. The solver predicts the motion between each fingertip’s successive targets. Where this changes the plan, it replays both options locally, prefers feasible motion and compares the measured load across both hands. The final replay checks the combined performance.
+2. **Optimization.** The planner groups attacks within 12 ms and searches ordered finger assignments, normally retaining up to 14 states per group. For a shared hold the automatic search keeps up to 96 states from one second before the attack to 350 ms after the release. A fast reach model ranks proposed wrist placements using posture, time available to travel, finger order, span and held notes. The search can release notes early or spread a wide pedaled chord by up to 48 ms on either side of the onset. A pinned search requires the specified fingers and a complete chord. The solver predicts the motion between each fingertip’s successive targets. The planner reviews changes locally, then searches a second set of distinct finger histories that budgets the requested hold before estimating transfer effort. Every shortlisted path gets a full replay. The budget including the original path is eight through six seconds, five through twelve, three through thirty, then two. Shared-voice repair may add candidates. The solver tries restoring early releases while reserving reattack clearance, and retains an earlier release if it ranks higher. For excerpts up to twelve seconds, one feedback pass can adjust downstroke speed by up to twelve velocity steps and rerun IK. The keyboard still measures each output event. The number of distinct paths for the solve appears in the report. The sheet counts solutions retained for comparison. Full pieces can take several minutes.
 3. **Kinematics.** Each mirrored hand uses 23 MyoHand joint coordinates, three wrist translations and an arm heading. A damped least-squares solver projects the pad targets onto the joint ranges at 60 Hz. A 360 Hz refinement resolves overlaps and excessive trajectory curvature. On black-key octaves the solver can place an inner finger in the rear of a neighboring natural. Replay validates the resulting movements independently.
 4. **Keyboard.** The keyboard receives the finger pads and link capsules at 360 Hz. It tests notched naturals and raised sharps, including the sides of each finger against neighboring keys. Travel depends on distance from the pivot. A rate-limited key return allows rearming. A note starts when travel crosses 68% and ends on the return past 30%. The speed between 15% and 68% sets velocity. Missed notes stay missing.
 5. **Pedal and sound.** CC64 at or above 64 closes one shared sustain switch. The simulator preserves its down and up times. It applies the switch to note releases when scheduling the Web Audio piano, and emits binary CC64 on both output channels. The pedal is commanded from the file. Foot motion and half-pedaling are outside this model. Other controllers and instruments are ignored. Piano tone is synthesized from detuned harmonics and a short transient.
@@ -123,12 +166,11 @@ The joint axes, limits, landmark positions and native contact shapes come from t
 
 | Input | Matched attacks | Extras | Mean hold error | Mean sounding error | Collision frames | Ergonomics |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Five fingers in C with supplied marks | 12 / 12 | 0 | 19.8 ms | 19.8 ms | 0 | 75.6 |
-| C major scale | 15 / 15 | 0 | <0.1 ms | <0.1 ms | 0 | 85.6 |
-| Chord progression | 26 / 26 | 0 | <0.1 ms | <0.1 ms | 0 | 58.0 |
-| Étude | 89 / 89 | 0 | 9.0 ms | 9.0 ms | 0 | 73.2 |
-| Bars 29–30, MIDI | 58 / 58 | 0 | 61.9 ms | 0.4 ms | 0 | 50.5 |
-| Bars 29–30, Dorico MusicXML | 58 / 58 | 0 | 62.0 ms | 62.0 ms | 0 | 49.6 |
+| Five fingers in C with supplied marks | 12 / 12 | 0 | 3.6 ms | 3.6 ms | 0 | 70.6 |
+| C major scale, two octaves (right only) | 29 / 29 | 0 | <0.1 ms | <0.1 ms | 0 | 66.1 |
+| Chord progression | 26 / 26 | 0 | <0.1 ms | <0.1 ms | 0 | 56.7 |
+| Étude | 89 / 89 | 0 | 0.1 ms | 0.1 ms | 0 | 72.3 |
+| Bars 29–30, Dorico MusicXML | 58 / 58 | 0 | 62.8 ms | 62.8 ms | 0 | 54.7 |
 | Clair de lune | 1,492 / 1,492 | 0 | 185.0 ms | 39.5 ms | 0 | 56.1 |
 
 The full Clair de lune file contains 57 redundant zero-tick events. The simulation matches the other 1,492 attacks with the planned fingers and a mean absolute onset error of 0.40 ms. The two reported positions at 0:16.55 and 0:56.75 are clear in the replay and within 250 ms on either side. An independent MuJoCo replay checked 183,314 hand poses with inter-finger contacts enabled. It found zero self-contacts and a maximum landmark difference below 10⁻¹² mm.
@@ -141,8 +183,13 @@ Early releases and pedal behavior still affect reproduction. The report flags 11
 
 ### Major-scale reference comparison
 
-Run `npm run compare:scales` to compute all 12 distinct major-key scales,
-one octave each, hands separately, ascending and descending (48 cases).
+Run `npm run compare:scales` for the one-octave reference comparison (48 cases)
+and the [two-octave benchmark](examples/major-scales.extended.csv) (216 cases).
+Both cover 12 keys and both hands separately. The extended benchmark plays
+ascending, descending and continuous up-and-down runs at 80, 120 and 160 BPM.
+Use `npm run compare:scales -- --quick` for only the one-octave comparison.
+Afterward `npm run compare:contacts` tests the seven earlier black-key cases at three velocities.
+See the [contact experiment and before/after results](research/scale-contacts.md).
 The comparison uses published pedagogical fingerings from PianoScales.org,
 cross-checked against linked teaching charts, with both sourced Bb right-hand
 starting-finger variants recognized. Descending references reverse the
@@ -153,8 +200,7 @@ See the [full comparison](examples/major-scales.comparison.md),
 [per-note JSON](examples/major-scales.comparison.json). The script uses the
 current default simulator without reference-fingering pins: RH tonics C4-B4,
 LH C3-B3, 120 BPM eighth notes, 200 ms holds, velocity 70 and no pedal.
-It compares planned fingers by source note ID and reports independent replay
-checks separately. Exact reference agreement is not the same as physical
+It compares planned fingers by source note ID and independently replays the primary chart after solving. Exact reference agreement is not the same as physical
 viability, and these teaching patterns are not a professionally performed
 ground-truth dataset. The older hand-authored fingering fixtures below should
 not be treated as independently sourced professional validation.
@@ -186,14 +232,13 @@ For the passage explorer specifically, run
 `node --experimental-strip-types --test tests/alternatives.test.ts`, then
 `node tests/alternatives.browser.mjs` after building.
 
-The fingering validation suite contains 25 canonical passages across major
-and minor scales, octave and pentascale patterns, triads, arpeggios and thirds.
-Each case compares the computed finger numbers with a standard professional
-fingering and rejects collisions, joint-range violations or acceleration beyond the limits above.
+The 25 historical fixtures cover major and minor scales, octaves, pentascales,
+triads, arpeggios and thirds. A changed assignment must outrank the original
+in a paired replay. All cases still require the attack, finger and motion checks.
 
 The Chrome smoke test runs the built HTML from disk, measures a nonzero audio signal and checks playback, stress maps, sample stepping, zoom, overlap navigation, camera changes, recomputation, CSV and MIDI downloads, phone layout and offline loading. Append `-- examples/clair-de-lune-claude-debussy.simulated.html` to test the longer replay too.
 
-Batch simulation writes MIDI, annotated MusicXML, CSV and a JSON report. Supplied fingerings are constraints. The JSON includes the automatic reference score, shared key counts, pedal timing and penalties. Inputs with pedal events also produce a `.pedal.csv` file. When MusicXML and MIDI inputs share a basename, the MusicXML run uses `.score.simulated` by default. With the built app present it also generates an interactive HTML replay alongside them. The third argument selects both, left or right. Use a new output basename to keep earlier iterations.
+Batch simulation writes MIDI, annotated MusicXML, CSV and a JSON report. Supplied fingerings are constraints. The JSON includes the automatic reference score, shared key counts, pedal timing and penalties. Inputs with pedal events also produce a `.pedal.csv` file. When MusicXML and MIDI inputs share a basename or an existing score replay uses this name, the MusicXML run uses `.score.simulated` by default. With the built app present it also generates an interactive HTML replay alongside them. The third argument selects both, left or right. Use a new output basename to keep earlier iterations.
 
 Both `simulate` and `render` accept `--no-staff-lock` to allow either hand on either staff. Interactive replays open with the setting used for the simulation.
 

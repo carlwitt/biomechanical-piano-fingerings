@@ -40,13 +40,16 @@ export function assess(r: Result) {
   const first = r.score.notes.find((n) => n.id === failed[0]) ?? r.quality.extra[0]
   if (first) errors.push(pitchName(first.pitch) + ' at ' + first.start.toFixed(3) + ' s')
   const load = motionLoad(r)
-  const handComfort = Math.round(1000 * (1 - Math.min(1, load))) / 10
+  const contactPenalty = r.contacts.summary.penalty
+  const handComfort = Math.max(0, Math.round(10 * (100 * (1 - load) - contactPenalty)) / 10)
   const pedalPenalty = r.pedaling.penalty
   return {
     failed,
     possible: r.viability.passed && !errors.length,
     reason: errors.join(' · '),
     sharedShortfallMs: r.quality.sharedShortfallMs,
+    fidelityError: r.quality.fidelityError,
+    contactPenalty,
     handComfort,
     pedalPenalty,
     comfort: Math.max(0, Math.round(10 * (handComfort - pedalPenalty)) / 10),
@@ -59,7 +62,8 @@ type Grade = ReturnType<typeof assess>
 export function compareGrades(a: Grade, b: Grade) {
   return (
     Number(b.possible) - Number(a.possible) ||
-    (a.possible && b.possible ? a.sharedShortfallMs - b.sharedShortfallMs || b.comfort - a.comfort : 0)
+    (a.possible && b.possible ? a.sharedShortfallMs - b.sharedShortfallMs ||
+      a.fidelityError - b.fidelityError || b.comfort - a.comfort : 0)
   )
 }
 

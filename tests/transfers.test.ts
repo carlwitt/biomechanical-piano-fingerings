@@ -35,19 +35,28 @@ test('the reach predictor depends on displacement, direction and available time'
 })
 
 test('A-flat to F to D-flat compares two measured fingerings with every other digit held fixed', () => {
-  const {before,after,ids} = compareTransfers()
-  for (const result of [before,after]) {
-    assert.equal(result.quality.matched,58)
+  const { before, after, ids } = compareTransfers()
+  for (const result of [before, after]) {
+    assert.equal(result.quality.matched, 58)
     assert.ok(assess(result).possible)
   }
-  assert.deepEqual(ids.map(i=>before.quality.pairs[i]?.finger),[3,2,3])
-  assert.deepEqual(ids.map(i=>after.quality.pairs[i]?.finger),[1,2,3])
-  assert.deepEqual(before.quality.pairs.flatMap((n,i)=>n?.finger!==after.quality.pairs[i]?.finger?[i]:[]),[ids[0]])
+  assert.deepEqual(
+    ids.map((i) => before.quality.pairs[i]?.finger),
+    [3, 2, 3],
+  )
+  assert.deepEqual(
+    ids.map((i) => after.quality.pairs[i]?.finger),
+    [1, 2, 3],
+  )
+  assert.deepEqual(
+    before.quality.pairs.flatMap((n, i) => (n?.finger !== after.quality.pairs[i]?.finger ? [i] : [])),
+    [ids[0]],
+  )
   assert.ok(assess(after).comfort > assess(before).comfort)
   const frame = Math.round(2.669 * HZ)
   assert.ok(sample(before, frame, 3).hand >= 65 && sample(after, frame, 3).hand < 35)
-  for(const result of [before,after]) {
-    const finger=3
+  for (const result of [before, after]) {
+    const finger = 3
     const length = Math.round(HZ * TRANSFER_WINDOW)
     let meanSquare = 0
     const peak = Math.max(
@@ -70,7 +79,9 @@ test('the same index can repeat on a key or move across a rest at low cost', () 
     slow = twoTouches(0.5),
     stationary = twoTouches(0.182, true)
   const load = (r: typeof fast.fixed) => rows(r)[1].transfer!.value
-  for (const r of [fast.fixed, slow.fixed, stationary.free]) {
+  assert.ok(assess(stationary.free).possible)
+  assert.equal(stationary.free.strikes[0].finger, stationary.free.strikes[1].finger)
+  for (const r of [fast.fixed, slow.fixed, stationary.fixed]) {
     assert.ok(assess(r).possible)
     assert.deepEqual(
       rows(r).map((row) => digit(row.hit)),

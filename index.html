@@ -34,6 +34,7 @@
     <div class="header-end">
       <button class="icon" id="help" title="How to use Keyform" aria-label="Help"><i data-icon="CircleHelp"></i></button>
       <button data-import class="button" aria-label="Import MIDI / XML"><i data-icon="Upload"></i><span>Import MIDI / XML</span></button>
+      <button id="export-hands-xml" class="button" disabled aria-label="Export hand-assigned MusicXML" title="Export computed hands: right on top stave, left on lower stave"><i data-icon="FileMusic"></i><span>Export MusicXML</span></button>
       <button id="export" class="button primary" disabled aria-label="Export MIDI"><i data-icon="Download"></i><span>Export MIDI</span></button>
     </div>
     <input id="upload" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,audio/midi,audio/x-midi" hidden>
@@ -64,7 +65,10 @@
         <span class="left"><b></b>Left hand</span><span class="right"><b></b>Right hand</span><span id="pedal" hidden>Sustain</span>
       </div>
       <div class="hint"><i data-icon="Mouse"></i>Drag to orbit<span>·</span>Scroll to zoom</div>
-      <div id="loading" role="status" hidden><span class="spinner"></span>Solving fingering…</div>
+      <div id="loading" aria-label="Solving fingering" aria-busy="false" hidden>
+        <div class="solve-heading"><span class="spinner" aria-hidden="true"></span>Solving fingering…</div>
+        <ol id="solve-log" role="log" aria-label="Solver progress" aria-live="polite" aria-relevant="additions"></ol>
+      </div>
     </section>
     <section id="dock" aria-label="Playback and fingering">
       <div class="transport">
@@ -172,7 +176,7 @@
         </div>
       </fieldset>
       <label class="staff-toggle setting"><input id="staff-lock" type="checkbox" checked aria-describedby="staff-help">Assign hands by staff</label>
-      <p id="staff-help">In both-hands mode the right hand plays the upper staff and the left hand plays the lower staff. Turn this off to let the solver redistribute notes or enter a different hand. MIDI uses the staves from the first fingering.</p>
+      <p id="staff-help">In both-hands mode the right hand plays the upper staff and the left hand plays the lower staff. Use Hand L or R on the score for one exception. Turn this off to let the solver redistribute all notes. MIDI uses the staves from the first fingering.</p>
       <label class="setting">MyoHand scale <output id="scale-label"></output>
         <input type="range" name="scale" id="scale" min="80" max="120" step="1" value="106" aria-describedby="scale-help">
       </label>
@@ -199,12 +203,12 @@
       </div>
     </form>
     <p id="alternative-status" role="status" aria-live="polite"></p>
-    <p>Each distinct fingering is simulated independently, including unintended key presses. Search further retains completed results and doubles the beam-search width. This is a broader fingering search, not an evolutionary posture optimizer.</p>
+    <p>Each distinct fingering is simulated independently, including unintended key presses. Search further retains completed results and doubles the beam-search width. After the default row, feasible alternatives are ranked by shared holds, MIDI error and then comfort.</p>
     <p>Previews play an isolated passage from time zero. Boundary notes and pedal spans are clipped; entry and exit transitions in the full piece are not validated. Passing sampled kinematic checks does not establish human playability or muscle safety.</p>
     <div id="alternative-tables" hidden>
       <div class="table-wrap">
         <table aria-label="Alternative replay comparison">
-          <thead><tr><th>Fingering</th><th>Matched</th><th>Extras</th><th>Overlap (mm)</th><th title="Peak / limit for digits, palm and wrist">Acceleration (m/s²) · digit, palm, wrist</th><th>Onset error (ms)</th><th>Validation</th><th>Ergonomics / 100</th><th>Replay</th></tr></thead>
+          <thead><tr><th>Fingering</th><th>Matched</th><th>Extras</th><th>Overlap (mm)</th><th title="Peak / limit for digits, palm and wrist">Acceleration (m/s²) · digit, palm, wrist</th><th title="Mean absolute errors in ms and MIDI velocity steps">Onset / hold / velocity</th><th>Validation</th><th>Ergonomics / 100</th><th>Replay</th></tr></thead>
           <tbody id="alternative-results"></tbody>
         </table>
       </div>
@@ -230,13 +234,14 @@
       <div id="peaks"></div>
       <p>Choose a peak to inspect it. Acceleration is shown against engineering limits in m/s². Transfer scores recent directional effort out of 100. Checks cover joint ranges and sampled geometry at 360 Hz. Muscle forces are untested.</p>
       <p id="angular"></p>
+      <p id="contact-summary"></p>
     </section>
     <button id="pedal-report" hidden></button>
     <p><span id="duplicates"></span>Each key attack is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain. Select a row to inspect the strike or its Transfer value to follow the fingertip.</p>
     <label class="filter" hidden><input type="checkbox" id="differences"> <span></span></label>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Time</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
+        <thead><tr><th>Time</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Estimated force on the key and maximum external joint moment in the digit">N / N·m</th><th title="Edge margin at attack and fraction of 4 mm offsets that leave the key">Margin / loss</th><th title="Largest contact displacement while the key stays depressed">Drift</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
         <tbody id="report"></tbody>
       </table>
     </div>
@@ -263,7 +268,7 @@
   </dialog>
   <dialog id="measure-dialog">
     <div class="dialog-title"><h2>Reading hand stress</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
-    <p>Each map shows both hands from above. By default, the number above a map shows the greatest magnitude across both hands. The traces show each hand separately. Hover to preview a segment. Select it to follow it across all six timelines. Select it again to clear.</p>
+    <p>Each map shows both hands from above. By default, the number above a map shows the greatest magnitude across both hands. The traces show each hand separately. Hover to preview a segment. Select it to follow it across the five traces. Select it again to clear.</p>
     <p>Select the playback clock and enter a time such as <b>0:16.55</b>. Choose <b>1 s</b> to zoom in around the playhead. Shift + ← or → moves one 360 Hz sample. The overlap arrows jump to the deepest contact in each continuous interval.</p>
     <h3>Stretch · 0–100</h3>
     <p>Estimates how far a finger straightens or spreads from its hover pose. The palm shows the greatest spread between neighboring first links.</p>
@@ -275,6 +280,7 @@
     <p>Local joint flexion is positive. Extension is negative and violet. Zero is the model’s reference angle. The wrist shows its own flexion. The rigid palm reads 0°.</p>
     <h3>Rotation · 0–100</h3>
     <p>Sideways movement from the preferred angle toward the joint limit. The wrist shows deviation toward the thumb or little finger. The finger hinges and rigid palm have no independent sideways motion.</p>
+    <p>The ruler shows measure.count. In 9/8, each count is an eighth note. Bold lines mark measures.</p>
     <h3>Collision · mm</h3>
     <p>Zero means clear. Warm colors indicate the depth of overlap between simplified hand volumes or penetration below a moving key surface. Ordinary key presses are allowed. Color saturates at 10 mm.</p>
     <p>Stretch and rotation are squared model scores. The motion and overlap values come from the simulated geometry. None of these measurements predicts injury.</p>
@@ -289,8 +295,8 @@
     <p>Staff lock assigns the upper staff to the right hand and the lower staff to the left. Turn it off to allow hand changes, then type L or R before a number or tap a hand and finger. Switching the lock recomputes the score and keeps your pins.</p>
     <p>Use Hand L or R (Shift+L or Shift+R) to pin just the hand, even across a locked staff. Choose Solve free notes to pick the finger. A hollow dot marks a hand pin. Plain digits follow the staff. L and R prefixes mark exceptions.</p>
     <p>Press Enter or choose Solve free notes to keep the pins and plan the rest. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the replay.</p>
-    <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort out of 100 includes stretch, rotation, acceleration and short bursts of directional transfer load. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
-    <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prefers the one that covers more of the longer voice before comparing comfort. The line under the score shows sustain. Select Pedal to inspect the timing deduction for short presses and quick changes.</p>
+    <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort includes stretch, rotation, acceleration, directional transfer, estimated joint load and sensitivity to placement. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
+    <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prioritizes shared holds, then MIDI error, then comfort. MIDI error combines onset, key and sound duration, and velocity deviations beyond one sample or two velocity steps. Lower is better. The line under the score shows sustain. Select Pedal to inspect the timing deduction for short presses and quick changes.</p>
     <h3>Check hand stress</h3>
     <p>Press S to switch between the piano roll and six hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
     <h3>Understand the result</h3>

@@ -1,44 +1,39 @@
-# A rapid reach from D♭3 to F3
+# Left-hand crossings in Clair de lune
 
-[Interactive comparison](../examples/clair-de-lune-bars-29-30.transfer.html) · [Inspect the landing in 3D](../examples/clair-de-lune-bars-29-30.simulated.html#t=0.554)
+[Interactive comparison](../examples/clair-de-lune-bars-29-30.score.transfer.html) · [Open the stress peak](../examples/clair-de-lune-bars-29-30.score.simulated.html#t=2.669)
 
-The excerpt’s first two relevant attacks occur at 0.364 s and 0.545 s. The old index finger was already braking hard at 0.481 s. Its horizontal acceleration reached 75.2 m/s². At the nearest simulation sample to 0.554 s, its total acceleration was down to 8.1 m/s². Looking only at instantaneous acceleration at the strike misses the burst. The sustain pedal also conceals much of the early release in the audio.
+The [MusicXML](../examples/clair-de-lune-bars-29-30.musicxml) numbers the measures 1 and 2. The A♭3–F3–D♭3 descent starts at 1.7. The second measure also contains 3–2–3 on G3–E♭3–B♭2. Both involve passing from the middle finger to the index on a lower key, with the middle finger needed again on the third note.
 
-## Comparing the measurements
+Each trial changes only the first finger to the thumb. All other 57 assignments stay fixed. Each trial replays the full two measures at 72 BPM with the 106% hand. Both variants of both passages reproduce all 58 attacks and pass the sampled motion checks. The finger on A♭ could affect movement outside the measurement window, so the full-excerpt comparison includes the approach and recovery.
 
-Both runs use the same source MIDI, 106% MyoHand scale, geometry, keyboard and acceleration bounds. The [saved assignment](transfer-reference.json) locks all 58 original digits. The revised solver changes just F3. Both takes pass the contact and motion checks.
+| Left-hand measurement | A♭–F–D♭ 323 | A♭–F–D♭ 123 | G–E♭–B♭ 323 | G–E♭–B♭ 123 |
+| --- | ---: | ---: | ---: | ---: |
+| Load over the three notes | 46.56 | 39.69 | 53.54 | 42.92 |
+| Load from the first onset to the second | 33.52 | 26.23 | 42.76 | 30.65 |
+| Peak transfer | 66 | 33 | 81 | 60 |
+| Peak acceleration, m/s² | 70.42 | 55.03 | 77.1 | 63.2 |
+| Peak stretch | 100 | 100 | 100 | 100 |
+| Peak rotation | 99 | 99 | 99 | 99 |
+| First key held, ms | 105 | 208 | 96 | 125 |
+| Both hands, motion-only comfort | 56.04 | 56.15 | 56.04 | 56.63 |
 
-| Measurement | Original L2 → L2 | Revised L2 → L1 |
-| --- | ---: | ---: |
-| D♭3 physical hold, requested 180 ms | 48 ms | 180 ms |
-| F3 fingertip peak speed parallel to the keys | 1.76 m/s | 0.63 m/s |
-| Peak total acceleration | 76.7 m/s² | 19.0 m/s² |
-| Peak acceleration parallel to the keyboard surface | 75.2 m/s² | 16.5 m/s² |
-| Peak acceleration perpendicular to the distal joint’s bending plane | 67.8 m/s² | 18.6 m/s² |
-| Transfer load at the actual F3 strike | 77 | 14 |
-| Left index transfer at 0.553 s | 77 | 3 |
-| Highest left-hand transfer at 0.553 s | 77 | 15 |
-| Hand comfort across the excerpt | 54.4 | 54.7 |
+Local load is 100 times the existing motionLoad function on the left hand alone, from the first onset through the written end of the third note. The two windows are 2.500–3.125 s and 5.625–6.250 s, each 225 samples at 360 Hz. Larger load means greater demand. The whole-excerpt motion score excludes contact deductions to isolate the kinematic effect. Values are rounded after calculation.
 
-The peaks above cover the time between the two attacks and follow the fingertip assigned to F3. The replay runs at 360 Hz, so 0.554 s rounds to sample 199 at 0.55278 s. Hand comfort includes the other motions in the excerpt. The sheet view also deducts 4.2 points from each performance for the same supplied pedal timing. Both takes still show a burst approaching A♭3 at 0.727 s. The highest transfer anywhere in the revised excerpt is 82 at 3.778 s.
-
-- **Total acceleration** catches the physical peak but treats all directions alike. Both solutions meet the 80 m/s² fingertip bound. The previous comfort calculation favored the original 50.3 to 50.1.
-- **Keyboard-plane acceleration** separates key travel from transport and catches braking well here. As the wrist turns, the keyboard axes alone cannot indicate the joint’s preferred direction.
-- **Acceleration across the bending plane** follows the local hinge. By itself it would overlook fast motion in the plane. The replay combines both components, including the movement contributed by the wrist. The trailing window preserves short bursts long enough to inspect their landing.
+The model has no fixed stress charge for this crossing. The planner’s separate finger-order heuristic applies only between single-attack groups. The A♭ coincides with a right-hand chord, so that heuristic contributes zero here. The cost shows up in the simulated movement. Left middle fingertip acceleration peaks at 2.614 s and its rolling transfer peaks at 2.669 s, before F3 sounds at 2.708 s. The early lift of A♭ buys movement time. Peak stretch and rotation are near their ceilings in both trials. The 1–2–3 comparison measures a specific alternative and does not establish a global optimum.
 
 ## How the solver uses motion
 
-1. **Forecast.** In each search path the planner remembers the last target of every fingertip, including across intervening events on either hand. It computes a smooth reach between pad locations. A minimum-jerk rest-to-rest path has displacement profile `10s³ − 15s⁴ + 6s⁵` for normalized time `s`. Its peak acceleration is `(10/√3) D / T²`. This is a motion estimate inspired by [Flash and Hogan’s reaching study](https://pubmed.ncbi.nlm.nih.gov/4020415/). The estimate gives the previous contact at least 36 ms of hold and reserves the incoming downstroke. It uses a 10 ms numerical floor for the remaining flight time. Before full poses are available, the lateral axis is the keyboard’s treble direction. The predicted demand is `u = (peak / 20)⁴` in SI units. The added cost `80u / (80 + u)` grows smoothly and stays finite. Zero displacement costs zero. Neither pitch names nor finger numbers enter this function. Earlier search preferences remain in both comparison beams.
+1. **Forecast.** In each search path the planner remembers the last target of every fingertip, including across intervening events on either hand. It computes a smooth reach between pad locations. A minimum-jerk rest-to-rest path has displacement profile `10s³ − 15s⁴ + 6s⁵` for normalized time `s`. Its peak acceleration is `(10/√3) D / T²`. This is a motion estimate inspired by [Flash and Hogan’s reaching study](https://pubmed.ncbi.nlm.nih.gov/4020415/). The initial estimate reserves 36 ms of hold and the incoming downstroke. The distinct-path search also reserves the requested duration. It uses a 10 ms numerical floor for the remaining flight time. Before full poses are available, the lateral axis is the keyboard’s treble direction. The initial predicted demand is `u = (peak / 20)⁴` in SI units. The distinct-path search adds `(peak / 4)²` to capture moderate acceleration. The added cost `80u / (80 + u)` grows smoothly and stays finite. Zero displacement costs zero. Neither pitch names nor finger numbers enter this function. Earlier search preferences remain in both comparison beams.
 2. **Measure.** For each link endpoint, the palm and the wrist, compute the centered second derivative `a` in m/s². Let `n` be the flexion axis at that sample, perpendicular to the bending plane. Use the wrist axis for the palm and wrist. The weighted squared acceleration is `0.25 |a|² + 0.75 (a · n)²`. Average this over the last 43 frames (about 120 ms), using available samples at the start. Map the mean `E` to `100 E / (400 + E)`. At a weighted RMS of 20 m/s² the score is 50. Raw 3D and angular checks keep their original bounds.
-3. **Compare.** The solver searches with and without the forecast, under the same pins. It keeps matching onsets together where the two paths still differ on holds or wrist anchors. Changes separated by at most 1.2 s are reviewed together. Each trial includes surrounding context, with at least one second on either side where available. The comparison favors the feasible trial, then lower measured load across both hands from 350 ms before the first difference to 350 ms after the last. The [whole-performance scoring formula](../README.md#edit-and-compare-fingerings) also applies within that window. Exact fingerings requested in the editor are respected. Finally, the entire chosen trajectory is solved and validated. This is a finite search and local trial windows can differ from the final replay.
+3. **Compare.** The solver searches with and without the forecast, under the same pins. It keeps matching onsets together where the two paths still differ on holds or wrist anchors. Changes separated by at most 1.2 s are reviewed together. Each trial includes surrounding context, with at least one second on either side where available. The comparison prioritizes feasibility, shared sustain and MIDI accuracy, then comfort over the trial. A second search replays distinct full paths. The [whole-performance scoring formula](../README.md#edit-and-compare-fingerings) also applies within that window. Exact fingerings requested in the editor are respected. Finally, the entire chosen trajectory is solved and validated. This is a finite search and local trial windows can differ from the final replay.
 
 There is a reason to check all the moving fingers. [Furuya and colleagues](https://pubmed.ncbi.nlm.nih.gov/21880938/) measured different patterns of joint coordination in expert pianists, including motion of fingers other than the striker. A change can move a peak to an adjacent digit. In the full piece the transfer forecast alone changed 49 assignments. The local comparisons retained eight changes, including removal of two rapid same-digit transfers at 112.829 s and 134.465 s.
 
 The directional weighting, 20 m/s² scale, time window and score weights are engineering choices. [Li and colleagues](https://pubmed.ncbi.nlm.nih.gov/14580834/) measured static index-finger force in multiple directions, with abduction close to flexion in their setup. Their results do not establish a general weakness in sideways piano movements. The simulation estimates kinematic demand. A measured muscle or tendon load would require other data.
 
-## Full-piece check
+## Historical full-piece check before the fidelity and contact changes
 
-All three runs matched 1,492 attacks with the assigned fingers and passed the sampled motion checks. The forecast alone improved the excerpt but slightly increased the full piece’s transfer load. Replaying the proposed changes before accepting them reduced it. The overall difference is small.
+All three runs matched 1,492 attacks with the assigned fingers and passed the sampled motion checks. The forecast alone slightly increased the full piece’s transfer load. Replaying the proposed changes before accepting them reduced it. The overall difference is small.
 
 | Search | Changed digits | Transfer, fourth power mean | Seconds at 70 or higher, summed over hands | Hand comfort |
 | --- | ---: | ---: | ---: | ---: |
@@ -50,6 +45,6 @@ These are measurements of the busiest region on each hand at each sample. The 70
 
 ## Controls and reproduction
 
-Isolate the two notes with 160 ms requested holds and no pedal. When both use the index, the second strike scores 72 at a 182 ms spacing and 14 at 500 ms. At 182 ms spacing on the same key the free solver chooses the index twice and the second strike scores 10. The extra time helps when it is available for travel. Simply slowing a performance while keeping the first key held until the second attack can still leave very little time.
+The two-note controls use D♭3 and F3 from the same score. With two index-finger presses, transfer at the second strike is 70 at a 182 ms spacing, 13 at a 500 ms spacing and 13 for the repeated key at 182 ms.
 
-Run `npm run compare:transfers` from the project root to regenerate the chart from actual simulations. Add `-- --full` to reproduce the three full-piece runs. The [regression tests](../tests/transfers.test.ts) exercise geometry, duration, direction, constraints and the original excerpt. The tests use development examples. No player study has calibrated or independently validated the comfort ranking.
+Run `npm run compare:transfers` from the project root to regenerate the chart from actual simulations. Add `-- --full` to rerun the three full-piece comparisons with the current solver. The [regression tests](../tests/transfers.test.ts) exercise geometry, duration, direction, constraints and the MusicXML excerpt. The tests use development examples. No player study has calibrated or independently validated the comfort ranking.

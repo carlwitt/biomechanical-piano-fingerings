@@ -1,13 +1,14 @@
 import './style.css'
+import clairExcerpt from '../examples/clair-de-lune-bars-29-30.musicxml?raw'
 import {
   createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw,
 } from 'lucide'
 import { Player } from './audio.ts'
-import { examples } from './engine/examples.ts'
+import { examples as builtInExamples } from './engine/examples.ts'
 import { readMidi, writeMidi } from './engine/midi.ts'
-import { midiStaff, readMusicXML } from './engine/musicxml.ts'
+import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
 import { choicesOf } from './engine/assessment.ts'
 import { sheetMusic } from './view/sheet.ts'
 import { digit, rows, asCsv, peakTransfer, pedalCsv } from './engine/report.ts'
@@ -22,6 +23,9 @@ import { measurements, partName } from './view/measurements.ts'
 import { alternatives } from './view/alternatives.ts'
 import { timeline, formatTime } from './view/roll.ts'
 import Simulator from './worker.ts?worker&inline'
+import type { SimulationReply } from './worker.ts'
+
+const examples = [...builtInExamples, readMusicXML(clairExcerpt, 'Clair de lune · bars 29–30')]
 
 const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
@@ -227,7 +231,8 @@ function speedMenu(rate: number) {
 }
 function pieceMenu() {
   menuOptions('examples', examples.map((_, i) => i), example, i => examples[i].name,
-    i => compute(examples[i], i, settings))
+    i => compute(examples[i], i, i === 1 ? { ...settings, mode: 'right' } :
+      i === builtInExamples.length ? { ...settings, mode: 'both' } : settings))
 }
 cameraMenu('Perspective')
 speedMenu(1)
@@ -257,6 +262,7 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   $('demo').hidden = index < 0
   $('duration').textContent = formatTime(duration)
   $<HTMLButtonElement>('export').disabled = false
+  $<HTMLButtonElement>('export-hands-xml').disabled = false
   $<HTMLButtonElement>('alternatives').disabled = false
   const bad = !data.viability.passed
   $('motion-status').textContent = data.viability.motionPassed ? 'Motion checks passed' : 'Motion checks failed'
@@ -296,28 +302,51 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap) {
   sheetLock.checked = opts.lockStaffHands !== false
   sheetLock.disabled = true
   worker?.terminate()
+  const log = $('solve-log')
+  log.replaceChildren()
+  function appendStep(text: string) {
+    const line = document.createElement('li')
+    line.textContent = text
+    log.append(line)
+    log.scrollTop = log.scrollHeight
+  }
+  appendStep('Starting solver · ' + score.notes.length + ' notes')
   $('loading').hidden = false
+  $('loading').setAttribute('aria-busy', 'true')
   $('message').hidden = true
   $<HTMLButtonElement>('export').disabled = true
+  $<HTMLButtonElement>('export-hands-xml').disabled = true
   $<HTMLButtonElement>('alternatives').disabled = true
   const job = worker = new Simulator()
   const finish = () => {
     job.terminate()
+    worker = undefined
+    $('loading').setAttribute('aria-busy', 'false')
     $('loading').hidden = true
     sheetLock.checked = settings.lockStaffHands !== false
     sheetLock.disabled = settings.mode !== 'both'
     $<HTMLButtonElement>('export').disabled = !result
+    $<HTMLButtonElement>('export-hands-xml').disabled = !result
     $<HTMLButtonElement>('alternatives').disabled = !result
   }
-  job.onmessage = ({ data }) => {
+  job.onmessage = ({ data }: MessageEvent<SimulationReply>) => {
+    if (worker !== job) return
+    if ('kind' in data && data.kind === 'progress') {
+      appendStep(data.step)
+      return
+    }
     finish()
-    if (data.error) message(data.error)
-    else {
+    if ('error' in data) message(data.error)
+    else if ('result' in data) {
       load(data.result, index, false, keep, resume?.focus)
       if (resume) seek(resume.time)
     }
   }
-  job.onerror = () => { finish(); message('The simulation could not start. Try a shorter MIDI snippet or another browser.') }
+  job.onerror = () => {
+    if (worker !== job) return
+    finish()
+    message('The simulation could not start. Try a shorter MIDI snippet or another browser.')
+  }
   job.postMessage({ score, settings: opts })
 }
 async function openFile(file: File) {
@@ -351,6 +380,14 @@ function save(content: BlobPart, type: string, suffix: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
 $('export').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
+$('export-hands-xml').onclick = () => {
+  if (!result) return
+  try {
+    save(handAssignedXML(result.score, choicesOf(result)), 'application/vnd.recordare.musicxml+xml', ' - hands.musicxml')
+  } catch (e) {
+    message(e instanceof Error ? e.message : 'Could not export the hand-assigned score.')
+  }
+}
 $('csv').onclick = () => { if (result) save(asCsv(result), 'text/csv', ' - fingering.csv') }
 $('pedal-csv').onclick = () => { if (result) save(pedalCsv(result), 'text/csv', ' - pedal.csv') }
 $('pedal-report').onclick = $('sheet-pedal').onclick = () => {
@@ -414,11 +451,18 @@ function showReport() {
     ['Mean sound error', q.sounding == null ? '—' : metric(q.sounding)],
     ['Mean hold error', q.duration == null ? '—' : metric(q.duration)],
     ['Mean velocity error', q.velocity?.toFixed(1) ?? '—'],
+    ['MIDI error', q.matched ? q.fidelityError.toFixed(3) : '—'],
   ].map(([label, value]) => '<div>' + label + '<b>' + value + '</b></div>').join('')
   const dialog = $<HTMLDialogElement>('report-dialog')
   const { motionPassed, peaks, bounds, angular, angularViolations, invalidCoordinates, collisionFrames, accelerationFrames } = result.viability
   $('angular').textContent = 'Peak angular acceleration · Fingers ' + angular.finger.toFixed(0) + ' / ' + angular.fingerLimit +
     ' · Wrist and forearm ' + angular.wrist.toFixed(0) + ' / ' + angular.wristLimit + ' rad/s²'
+  const contact = result.contacts.summary
+  $('contact-summary').textContent = result.search.fingerings + ' distinct fingering' +
+    (result.search.fingerings === 1 ? '' : 's') + ' tested · Estimated peak force ' +
+    contact.forcePeakN.toFixed(2) + ' N · Peak finger moment ' + contact.momentPeakNm.toFixed(3) +
+    ' N·m · ' + contact.vulnerable + ' attacks sensitive to a 4 mm shift · Contact deduction ' +
+    contact.penalty.toFixed(2) + ' pts'
   $('check-title').textContent = 'MyoHand · ' + Math.round(100 * result.settings.scale) + '%'
   $('check-status').classList.toggle('bad', !motionPassed)
   $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
@@ -464,8 +508,12 @@ function showReport() {
     $('report').replaceChildren(...(filter.checked ? issues : entries).map(r => {
       const tr = document.createElement('tr')
       tr.tabIndex = 0
+      const c = r.contact
       const values = [formatTime(r.time), r.name + (r.voices > 1 ? ' ×' + r.voices : ''), digit(r.assignment) || (r.input ? '—' : 'Extra'),
-        digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—')]
+        digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—'),
+        c ? c.forceN.toFixed(2) + ' / ' + c.momentNm.toFixed(3) : '—',
+        c ? c.marginMm.toFixed(1) + ' mm / ' + Math.round(c.lostFraction * 100) + '%' : '—',
+        c ? c.driftMm.toFixed(1) + ' mm' : '—']
       values.forEach((value, i) => {
         const td = tr.insertCell()
         td.textContent = value

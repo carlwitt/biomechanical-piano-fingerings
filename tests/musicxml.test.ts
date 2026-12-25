@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { strToU8, zipSync } from 'fflate'
-import { readMidi } from '../src/engine/midi.ts'
-import { markedXML, midiStaff, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
+import { readMidi, scoreFromNotes } from '../src/engine/midi.ts'
+import { handAssignedXML, markedXML, midiStaff, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
 import { simulate } from '../src/engine/simulate.ts'
 import { defaults, requiredHand, type FingeringMap } from '../src/engine/types.ts'
 import { choicesOf, importedFingers, simulateFingering, assess } from '../src/engine/ergonomics.ts'
@@ -11,6 +11,78 @@ import { plan } from '../src/engine/planner.ts'
 import { explore, passage } from '../src/engine/explore.ts'
 
 const xml = readFileSync(new URL('../examples/study.musicxml', import.meta.url), 'utf8')
+test('rendered hand pins move only their note copies and leave the source notation intact', () => {
+  const score = readMusicXML(xml, 'study')
+  const source = score.notation!
+  const before = source.xml
+  const display = markedXML(source, {}, true, { 0: { side: 'right' } })
+  const moved = readMusicXML(display, 'display')
+  assert.equal(moved.notes[0].staff, 1)
+  assert.equal(moved.notes[1].staff, 2)
+  assert.deepEqual(moved.notes.map(n => [n.pitch, n.start, n.end]),
+    score.notes.map(n => [n.pitch, n.start, n.end]))
+  assert.equal(source.xml, before)
+  const restored = readMusicXML(markedXML(source, {}, true, {}), 'restored')
+  assert.deepEqual(restored.notes.map(n => n.staff), score.notes.map(n => n.staff))
+  assert.equal(readMusicXML(markedXML(source, { 0: { side: 'right', finger: 2 } }), 'export').notes[0].staff, 2)
+})
+
+test('hand-assigned export moves imported chord tones independently without changing the music', () => {
+  const score = readMusicXML(xml, 'study')
+  const fingers: FingeringMap = Object.fromEntries(score.notes.map(n =>
+    [n.id, { side: n.pitch < 60 ? 'right' : 'left', finger: 2 }]))
+  const output = handAssignedXML(score, fingers)
+  const saved = readMusicXML(output, 'split')
+  assert.equal(score.notation!.xml, readMusicXML(xml, 'study').notation!.xml)
+  assert.equal(saved.notes.length, score.notes.length)
+  for (const [i, note] of score.notes.entries()) {
+    const actual = saved.notes[i]
+    assert.deepEqual([actual.pitch, actual.start, actual.end, actual.velocity],
+      [note.pitch, note.start, note.end, note.velocity])
+    assert.equal(actual.staff, fingers[note.id].side === 'left' ? 2 : 1)
+  }
+  assert.deepEqual(saved.notation!.fingers, fingers)
+  assert.equal(saved.bpm, score.bpm)
+  assert.deepEqual(saved.meter, score.meter)
+  assert.equal((output.match(/<chord\s*\/>/g) ?? []).length, 1)
+  assert.throws(() => handAssignedXML(score, {}), /no computed hand assignment/)
+})
+
+test('hand-assigned export handles single-staff tied notes and creates a grand staff', () => {
+  const input = `<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+    <part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>1</beats><beat-type>4</beat-type></time></attributes><sound tempo="60"/>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><tie type="start"/><type>quarter</type><notations><tied type="start"/></notations></note></measure>
+    <measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><tie type="stop"/><type>quarter</type><notations><tied type="stop"/></notations></note></measure></part></score-partwise>`
+  const score = readMusicXML(input, 'tied')
+  const output = handAssignedXML(score, { 0: { side: 'left', finger: 3 } })
+  assert.equal((output.match(/<staff>2<\/staff>/g) ?? []).length, 2)
+  assert.match(output, /<staves>2<\/staves>/)
+  assert.match(output, /<clef number="1"><sign>G<\/sign><line>2<\/line><\/clef>/)
+  assert.match(output, /<clef number="2"><sign>F<\/sign><line>4<\/line><\/clef>/)
+  const saved = readMusicXML(output, 'saved')
+  assert.equal(saved.notes.length, 1)
+  assert.equal(saved.notes[0].end, 2)
+  assert.equal(saved.notes[0].staff, 2)
+})
+
+test('hand-assigned MIDI export overrides the retained display layout and preserves timing', () => {
+  const score = scoreFromNotes('MIDI layout', 120, [
+    { pitch: 48, start: 0, end: .4, velocity: 70 },
+    { pitch: 72, start: .5, end: 1, velocity: 80 },
+  ])
+  score.notes[0].staff = 2
+  score.notes[1].staff = 1
+  const fingers: FingeringMap = { 0: { side: 'right', finger: 1 }, 1: { side: 'left', finger: 2 } }
+  const output = readMusicXML(handAssignedXML(score, fingers), 'split')
+  assert.deepEqual(output.notes.map(n => n.staff), [1, 2])
+  assert.deepEqual(score.notes.map(n => n.staff), [2, 1])
+  for (const [i, note] of score.notes.entries()) {
+    assert.equal(output.notes[i].pitch, note.pitch)
+    assert.ok(Math.abs(output.notes[i].start - note.start) < 1e-6)
+    assert.ok(Math.abs(output.notes[i].end - note.end) < 1e-6)
+  }
+})
+
 test('MusicXML preserves chord members, voices, tempo and per-staff fingerings in MXL', () => {
   const zip = zipSync({
     'META-INF/container.xml': strToU8(

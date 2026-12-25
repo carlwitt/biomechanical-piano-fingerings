@@ -8,15 +8,24 @@ import { STRIDE } from '../src/engine/stress.ts'
 import { defaults } from '../src/engine/types.ts'
 
 const file = 'clair-de-lune-bars-29-30.musicxml'
-export const score = readMusicXML(readFileSync(new URL('../examples/' + file, import.meta.url)),file)
+export const score = readMusicXML(readFileSync(new URL('../examples/' + file, import.meta.url)), file)
 
 // Hold all other assignments constant and re-run contact simulation.
-export function compareTransfers() {
-  const before = simulate(score)
+export function compareTransfers(measure = 1, before = simulate(score)) {
   const prior = choicesOf(before)
-  const ids = score.notes.filter(n => n.staff === 2).slice(12,15).map(n=>n.id)
-  if (ids.map(id=>score.notes[id].pitch).join() !== '56,53,49') throw Error('Check the source measure.')
-  const after = simulateFingering(score, defaults, { ...prior, [ids[0]]: {side:'left',finger:1} }, before)
+  const phrase = measure === 1 ? '56,53,49' : '55,51,46'
+  const line = score.notes.filter((n) => n.staff === 2)
+  const start = line.findIndex(
+    (_, i) =>
+      line
+        .slice(i, i + 3)
+        .map((n) => n.pitch)
+        .join() === phrase,
+  )
+  const ids = line.slice(start, start + 3).map((n) => n.id)
+  if (start < 0 || ids.map((id) => prior[id].finger).join() !== '3,2,3')
+    throw Error('Check the source measure.')
+  const after = simulateFingering(score, defaults, { ...prior, [ids[0]]: { side: 'left', finger: 1 } }, before)
   if (!assess(before).possible || !assess(after).possible) throw Error('Both takes must pass replay.')
   return { before, after, ids }
 }

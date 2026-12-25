@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { readFile } from 'node:fs/promises'
+import { readMusicXML } from '../src/engine/musicxml.ts'
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
@@ -9,8 +11,52 @@ try {
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('request', r => { if (/^https?:/.test(r.url())) errors.push('Unexpected request ' + r.url()) })
+  await page.addInitScript(() => {
+    window.solverSnapshots = []
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.target.id !== 'solve-log') continue
+        const log = record.target
+        window.solverSnapshots.push({
+          lines: [...log.children].map(line => line.textContent),
+          visible: !document.getElementById('loading').hidden,
+        })
+      }
+    }).observe(document, { subtree: true, childList: true })
+  })
   await page.goto(new URL('../dist/index.html', import.meta.url).href)
   await page.locator('#alternatives:enabled').waitFor({ timeout: 90000 })
+  const progress = await page.evaluate(() => window.solverSnapshots)
+  assert.ok(progress.some(snapshot => snapshot.visible && snapshot.lines.length >= 3))
+  const lines = await page.locator('#solve-log li').allTextContents()
+  assert.match(lines[0], /^Starting solver/)
+  assert.ok(lines.some(line => line.startsWith('Optimizing joint trajectories')))
+  assert.ok(lines.some(line => line.startsWith('Replaying physical key contacts')))
+  assert.match(lines.at(-1), /^Selected best result/)
+  for (let i = 1; i < progress.length; i++) {
+    assert.deepEqual(progress[i].lines.slice(0, progress[i - 1].lines.length), progress[i - 1].lines)
+  }
+  assert.equal(await page.locator('#loading').getAttribute('aria-busy'), 'false')
+  console.log('Solver steps accumulated in order while the overlay remained visible')
+  await page.locator('#settings').click()
+  await page.getByRole('button', { name: 'Recompute', exact: true }).click()
+  await page.locator('#alternatives:enabled').waitFor({ timeout: 90000 })
+  const recomputed = await page.locator('#solve-log li').allTextContents()
+  assert.deepEqual(recomputed, lines)
+  assert.equal(recomputed.filter(line => line.startsWith('Starting solver')).length, 1)
+  assert.equal(await page.locator('#loading').isVisible(), false)
+  console.log('Recomputation reset the terminal log instead of accumulating previous jobs')
+  await page.locator('#results').click()
+  const computedHands = (await page.locator('#report td:nth-child(3)').allTextContents())
+    .filter(text => /^[LR][1-5]$/.test(text)).map(text => text[0] === 'R' ? 1 : 2)
+  await page.locator('#report-dialog [data-close]').last().click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export hand-assigned MusicXML', exact: true }).click()
+  const saved = await download
+  assert.match(saved.suggestedFilename(), / - hands\.musicxml$/)
+  const exported = readMusicXML(await readFile(await saved.path(), 'utf8'), 'exported')
+  assert.deepEqual(exported.notes.map(note => note.staff), computedHands)
+  console.log('Header MusicXML export placed each note on its computed hand stave')
   const original = await page.locator('#piece-name').innerText()
   await page.locator('#alternatives').click()
   await page.fill('#passage-start', '0')

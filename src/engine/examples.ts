@@ -26,10 +26,14 @@ function study() {
 }
 
 function scaleDemo() {
-  const pitches = [60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60]
-  return scoreFromNotes('C major scale', 90, pitches.map((pitch, i) => ({
-    pitch, start: i / 3, end: (i + (i === 14 ? 2 : .94)) / 3, velocity: 62 + Math.min(i, 14 - i) * 4,
+  const ascending = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
+  const pitches = [...ascending, ...ascending.slice(0, -1).reverse()]
+  const last = pitches.length - 1
+  const score = scoreFromNotes('C major scale', 90, pitches.map((pitch, i) => ({
+    pitch, start: i / 3, end: (i + (i === last ? 2 : .94)) / 3,
+    velocity: 62 + Math.min(i, last - i) * 4,
   })))
+  return { ...score, notes: score.notes.map(note => ({ ...note, staff: 1 as const })) }
 }
 
 function chords() {

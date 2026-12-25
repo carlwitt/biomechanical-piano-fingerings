@@ -9,6 +9,8 @@ import { readMidi, scoreFromNotes, writeMidi } from '../src/engine/midi.ts'
 import { poseAt } from '../src/engine/motion.ts'
 import { compare, simulate } from '../src/engine/simulate.ts'
 import { defaults, distance } from '../src/engine/types.ts'
+import { assess, compareGrades } from '../src/engine/assessment.ts'
+import { plan } from '../src/engine/planner.ts'
 import { asCsv } from '../src/engine/report.ts'
 
 const note = (pitch: number, start = 0, end = start + .4, velocity = 80) => ({ pitch, start, end, velocity })
@@ -101,6 +103,12 @@ test('type 1 tracks, tempo changes, velocity-zero note-offs and running status',
 
 for (const example of examples) test(example.name + ' reproduces all attacks via the keys, including export round-trip', () => {
   const s = simulate(example)
+  if (example === examples[1]) {
+    const ascending = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84]
+    assert.deepEqual(example.notes.map(n => n.pitch), [...ascending, ...ascending.slice(0, -1).reverse()])
+    assert.ok(s.solution.assignments.every(n => n.side === 'right'))
+    assert.equal(s.solution.assignments.length, 29)
+  }
   assert.equal(s.quality.matched, example.notes.length)
   assert.equal(s.quality.extra.length, 0)
   assert.ok(s.quality.timing! < 1)
@@ -116,14 +124,23 @@ for (const example of examples) test(example.name + ' reproduces all attacks via
   assert.equal(asCsv(s).trim().split('\n').length, 1 + example.notes.length)
 })
 
-test('one-handed scales pass the thumb, and a feasible octave uses 1 and 5', () => {
+test('one-handed scales pass the thumb, and octave search can improve on a viable 1 and 5', () => {
+  const pitches = [60,62,64,65,67,69,71,72,71,69,67,65,64,62,60]
+  const scale = scoreFromNotes('one-octave scale', 90, pitches.map((pitch, i) => ({
+    pitch, start: i / 3, end: (i + (i === 14 ? 2 : .94)) / 3, velocity: 62 + Math.min(i, 14 - i) * 4,
+  })))
   for (const mode of ['left', 'right'] as const) {
-    const s = simulate(examples[1], { ...defaults, mode })
+    const s = simulate(scale, { ...defaults, mode })
     assert.deepEqual(s.motions.map(m => m.side), [mode])
     assert.equal(s.quality.matched, 15)
     assert.deepEqual(s.strikes.slice(0, 8).map(n => n.finger), mode === 'left' ? [5,4,3,2,1,3,2,1] : [1,2,3,1,2,3,4,5])
-    const octave = simulate(chord(60, 72), { ...defaults, mode })
-    assert.deepEqual(octave.strikes.map(n => n.finger).sort(), [1, 5])
+    const score = chord(60, 72), settings = { ...defaults, mode }
+    const original = simulate(score, settings, plan(score.notes, settings))
+    assert.deepEqual(original.strikes.map(n => n.finger).sort(), [1, 5])
+    const octave = simulate(score, settings)
+    assert.ok(assess(octave).possible)
+    assert.deepEqual(octave.strikes.map(n => n.finger).sort(), [1, 4])
+    assert.ok(compareGrades(assess(octave), assess(original)) < 0)
   }
 })
 

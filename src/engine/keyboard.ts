@@ -68,7 +68,7 @@ export function surfaceAt(x: number, z: number) {
 // sides of a slanted phalanx. Split at rectangle edges so the squared
 // horizontal distance is quadratic on each interval.
 export function capsuleContacts(a: Point, b: Point, radius: number,
-  visit: (key: Key, u: number, bottom: number, z: number) => void) {
+  visit: (key: Key, u: number, bottom: number, z: number, x: number) => void) {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
   const minX = Math.min(a.x, b.x) - radius, maxX = Math.max(a.x, b.x) + radius
   const minZ = Math.min(a.z, b.z) - radius, maxZ = Math.max(a.z, b.z) + radius
@@ -76,7 +76,7 @@ export function capsuleContacts(a: Point, b: Point, radius: number,
   if (minY >= 12 || minZ > 0 || maxZ < -LENGTH) return
   for (const key of keys) {
     if (minY >= key.top || maxX < key.x - key.width / 2 || minX > key.x + key.width / 2) continue
-    let bottom = Infinity, at = 0, contactZ = 0
+    let bottom = Infinity, at = 0, contactZ = 0, contactX = 0
     const rectangles = key.black
       ? [[key.tailLeft, key.tailRight, -LENGTH, SHARP_FRONT]]
       : [[key.x - key.width / 2, key.x + key.width / 2, SHARP_FRONT, 0],
@@ -116,11 +116,12 @@ export function capsuleContacts(a: Point, b: Point, radius: number,
         if (y < bottom) {
           bottom = y
           at = u
+          contactX = clamp(a.x + dx * u, left, right)
           contactZ = clamp(a.z + dz * u, back, front)
         }
       }
     }
-    if (bottom < key.top) visit(key, at, bottom, contactZ)
+    if (bottom < key.top) visit(key, at, bottom, contactZ, contactX)
   }
 }
 
@@ -132,6 +133,8 @@ export class Keyboard {
   depths = new Float32Array(88)
   owners: (Pad | undefined)[] = new Array(88)
   strikes: Strike[] = []
+  // Location and interpolated stroke duration of the winning contact at ON.
+  contacts = new Map<Strike, { x: number; z: number; stroke: number; driftMm: number }>()
   private requests = new Float32Array(88)
   private active: (Strike | undefined)[] = new Array(88)
   private touches = new Float64Array(88)
@@ -152,12 +155,12 @@ export class Keyboard {
       }
     }
     for (const body of bodies) {
-      capsuleContacts(body.a, body.b, body.r, (key, _, bottom, z) => {
+      capsuleContacts(body.a, body.b, body.r, (key, _, bottom, z, x) => {
         const i = key.pitch - 21
         const fraction = Math.min(1, (key.top - bottom) / travelAt(key, z))
         if (fraction > this.requests[i]) {
           this.requests[i] = fraction
-          this.pads[i] = { side: body.side, finger: body.finger, point: body.b, radius: body.r }
+          this.pads[i] = { side: body.side, finger: body.finger, point: { x, y: bottom, z }, radius: body.r }
         }
       })
     }
@@ -176,10 +179,19 @@ export class Keyboard {
         const velocity = clamp(Math.round((.065 - stroke) / .0004), 1, 127)
         const start = Math.max(0, onset)
         const hit = { pitch: i + 21, start, end: start, side, finger, velocity }
+        const { x, z } = this.owners[i]!.point
+        this.contacts.set(hit, { x, z, stroke, driftMm: 0 })
         this.strikes.push(hit)
         this.active[i] = hit
       }
       const hit = this.active[i]
+      if (hit && this.requests[i] >= ON) {
+        const owner = this.owners[i]!
+        if (owner.side === hit.side && owner.finger === hit.finger) {
+          const c = this.contacts.get(hit)!
+          c.driftMm = Math.max(c.driftMm, Math.hypot(owner.point.x - c.x, owner.point.z - c.z))
+        }
+      }
       if (hit && next <= OFF && old > OFF) {
         hit.end = Math.max(hit.start + .001, crossing(OFF))
         this.active[i] = undefined

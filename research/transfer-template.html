@@ -35,7 +35,8 @@ article p{font-size:14px;margin-top:12px}
 </style>
 <header>Keyform &nbsp; / &nbsp; Clair de lune · Bars 29–30<a href="clair-de-lune-bars-29-30.score.simulated.html#t=2.669">Inspect in 3D ↗</a></header>
 <h1>Left hand · A♭3 → F3 → D♭3</h1>
-<p>Both fingerings play all 58 attacks. Only A♭3 changes, from the middle finger to the thumb. All other fingers are fixed. Drag the cursor to compare the same instant at 72 BPM.</p>
+<p>Both fingerings play all 58 attacks. Only the first note changes, from the middle finger to the thumb. All other fingers are fixed. Drag the cursor to compare the same instant at 72 BPM.</p>
+<select aria-label="Descent" id="phrase"><option>Measure 1 · A♭–F–D♭</option><option>Measure 2 · G–E♭–B♭</option></select>
 <section>
 <div class="pair">
 <select aria-label="Measurement" id="metric">
@@ -48,7 +49,7 @@ article p{font-size:14px;margin-top:12px}
 <option value="total">Total acceleration</option>
 <option value="speed">Horizontal speed</option>
 </select>
-<div class="key"><span class="old">Original &nbsp;<output id="old"></output></span><span class="new">Revised &nbsp;<output id="current"></output></span></div>
+<div class="key"><span class="old">3–2–3 &nbsp;<output id="old"></output></span><span class="new">1–2–3 &nbsp;<output id="current"></output></span></div>
 </div>
 <canvas aria-label="Comparison of measured transfer over time"></canvas>
 <input type="range" min="0" step="1" id="frame" aria-label="Inspection time">
@@ -59,9 +60,9 @@ article p{font-size:14px;margin-top:12px}
 <div>
 <h2>Load during the descent</h2>
 <table>
-<thead><tr><th>Measurement</th><th class="old">Original</th><th class="new">Revised</th></tr></thead>
+<thead><tr><th>Measurement</th><th class="old">3–2–3</th><th class="new">1–2–3</th></tr></thead>
 <tbody id="stats"></tbody></table>
-<p>Local load uses the left hand from 2.500 to 3.125 s. Lower is better. Comfort covers both hands and both measures. Higher is better. The model scores movement and joint position without a separate penalty for crossing fingers.</p>
+<p>Local load uses the left hand from <span id="window"></span>. Lower is better. Comfort covers both hands and both measures. Higher is better. The model scores movement and joint position without a separate penalty for crossing fingers.</p>
 </div>
 <div>
 <h2>When can the index move easily?</h2>
@@ -73,23 +74,37 @@ article p{font-size:14px;margin-top:12px}
 <script type="application/json" id="data"><!-- DATA --></script>
 <script>
 const $=id=>document.getElementById(id)
-const {before,after,times,controls}=JSON.parse($('data').textContent)
+const {passages,controls}=JSON.parse($('data').textContent)
 const frame=$('frame'), metric=$('metric'), canvas=document.querySelector('canvas'), c=canvas.getContext('2d')
-frame.max=times.length-1
-frame.value=times.findIndex(t=>t>=2.669)
+let before,after,times,labels
+function choose(){
+ const passage=passages[$('phrase').selectedIndex]
+ before=passage.before
+ after=passage.after
+ times=passage.times
+ labels=passage.labels
+ frame.max=times.length-1
+ frame.value=passage.peak
+ document.querySelector('h1').textContent='Left hand · '+labels.map(n=>n[1]).join(' → ')
+ document.querySelector('header a').hash='t='+times[+frame.value].toFixed(3)
+ document.querySelector('.scale span').textContent=times[0].toFixed(3)+' s'
+ document.querySelector('.scale span:last-child').textContent=times.at(-1).toFixed(3)+' s'
+ $('window').textContent=labels[0][0].toFixed(3)+' to '+passage.finish.toFixed(3)+' s'
+
 const rows=[
- ['Fingering',r=>r.digits],['A♭3 held',r=>r.hold+' ms'],
- ['Left-hand load',r=>r.load.toFixed(2)],['Peak transfer',r=>r.peaks.transfer+' / 100'],
+ ['Fingering',r=>r.digits],['First key held',r=>r.hold+' ms'],
+ ['First move load',r=>r.crossing.toFixed(2)],['Three-note load',r=>r.load.toFixed(2)],['Peak transfer',r=>r.peaks.transfer+' / 100'],
  ['Peak acceleration',r=>r.peaks.acceleration.toFixed(1)+' m/s²'],
  ['Peak stretch',r=>r.peaks.stretch+' / 100'],['Peak rotation',r=>r.peaks.rotation+' / 100'],
- ['Excerpt comfort',r=>r.comfort.toFixed(2)]
+ ['Motion-only comfort',r=>r.comfort.toFixed(2)]
 ]
 $('stats').innerHTML=rows.map(([name,value])=>'<tr><td>'+name+'</td><td>'+value(before)+'</td><td>'+value(after)+'</td></tr>').join('')
+}
 $('controls').innerHTML=controls.map(r=>'<tr><td>D♭3 → '+(r.same?'D♭3':'F3')+'<br><small>'+r.interval+' ms apart</small></td><td>'+r.fixed+'</td><td>'+r.free+' · '+r.digits+'</td></tr>').join('')
 const hints={
- hand:'Highest transfer across the 17 left-hand regions. The middle finger accelerates toward D♭3 while the index prepares F3.',
- transfer:'The middle finger plays D♭3 in both takes. In the first take it also plays A♭3.',
- index:'The index plays F3 in both takes. Its path changes with the other fingers.',
+ hand:'Highest transfer across the 17 left-hand regions. The middle finger accelerates toward the third note while the index prepares the second.',
+ transfer:'The middle finger plays the final note in both takes. With 3–2–3 it also plays the first note.',
+ index:'The index plays the second note in both takes. Its path changes with the other fingers.',
  lateral:'Middle fingertip along the keyboard. Positive values accelerate toward the treble. Negative values here show braking.',
  across:'Middle fingertip acceleration perpendicular to the distal joint’s bending plane. The direction follows the hand as it turns.',
  horizontal:'Middle fingertip acceleration parallel to the keyboard surface. This includes motion toward and away from the player.',
@@ -109,7 +124,7 @@ function paint(){
    c.fillText(v,27,y+4);c.fillStyle=v===0?'#687484':'#303947';c.fillRect(34,y,w-43,1);c.fillStyle='#b3bece'
  }
  c.textAlign='center'
- for(const [t,note] of [[2.5,'A♭3'],[2.708333,'F3'],[2.916667,'D♭3']]){
+ for(const [t,note] of labels){
   const x=X((t-times[0])*360)
   c.fillStyle='#516071'; c.fillRect(x,21,1,h-33)
   c.fillStyle='#b3bece'; c.fillText(note,x,13)
@@ -130,6 +145,8 @@ function point(e){frame.value=Math.round((e.clientX-canvas.getBoundingClientRect
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);point(e)}
 canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))point(e)}
 frame.oninput=metric.onchange=paint
+$('phrase').onchange=()=>{choose();paint()}
+choose()
 new ResizeObserver(paint).observe(canvas)
 paint()
 </script>

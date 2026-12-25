@@ -93,19 +93,19 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
         labels.push(x)
       }
     } else {
-    const step = [0.1, .2, .5, 1, 2, 5, 10, 15, 30].find(s => length * s / span >= 58) ?? 60
-    const first = Math.ceil(start * 4 / step)
-    for (let i = first; i * step / 4 <= start + span + 1e-6; i++) {
-      const time = i * step / 4, x = px(time)
-      const major = i % 4 === 0
-      line(x, ruler - (major ? 5 : 3), x, height, major ? '#353b45' : '#22262e')
-      if (major && x < width - 14 && time > 0) {
-        c.fillStyle = '#969dab'
-        const label = time < 60 ? Number(time.toFixed(2)) + 's'
-          : step < 1 ? formatTime(time, 1) : formatTime(time).slice(0, -3)
-        c.fillText(label, x, ruler / 2)
+      const step = [0.1, .2, .5, 1, 2, 5, 10, 15, 30].find(s => length * s / span >= 58) ?? 60
+      const first = Math.ceil(start * 4 / step)
+      for (let i = first; i * step / 4 <= start + span + 1e-6; i++) {
+        const time = i * step / 4, x = px(time)
+        const major = i % 4 === 0
+        line(x, ruler - (major ? 5 : 3), x, height, major ? '#353b45' : '#22262e')
+        if (major && x < width - 14 && time > 0) {
+          c.fillStyle = '#969dab'
+          const label = time < 60 ? Number(time.toFixed(2)) + 's'
+            : step < 1 ? formatTime(time, 1) : formatTime(time).slice(0, -3)
+          c.fillText(label, x, ruler / 2)
+        }
       }
-    }
     }
     line(0, ruler, width, ruler, '#30343e')
     line(left, ruler, left, height, '#343944')
