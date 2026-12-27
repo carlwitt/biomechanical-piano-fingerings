@@ -2,6 +2,45 @@
 
 Import a piano MIDI or MusicXML file, edit the fingering on the score and compare simulated performances. Inspect arm and hand motion, key travel, sound and ergonomic load on a common clock. The simulated keyboard generates the output MIDI.
 
+## Quick start
+
+You need [Node.js](https://nodejs.org) 24 (the version used for development) and npm. The browser tests also need Chrome. Python is only used by the [optional muscle experiment](#optional-python-muscle-recruitment-experiment).
+
+```sh
+npm install
+npm run dev
+```
+
+Open <http://127.0.0.1:5173> in a browser with WebGL 2 and Web Audio. The app starts with a right-hand C major scale. Press **Space** to play and **N** for the score, or drop a MIDI, MusicXML or MXL file on the page.
+
+To build a single HTML file that works offline:
+
+```sh
+npm run build
+open dist/index.html
+```
+
+`npm run build` type-checks the code and writes `dist/index.html`. Replace `open` with `xdg-open` on Linux or `start` on Windows.
+
+To solve a file without the browser:
+
+```sh
+npm run simulate -- examples/etude.mid
+```
+
+This writes the simulated MIDI, a CSV of attacks and fingers, annotated MusicXML and a JSON checks report to `output/`, which git ignores. MusicXML input also writes a self-contained `.html` replay, and `--bars` solves only a range of printed bars:
+
+```sh
+npm run simulate -- examples/study.musicxml --bars 1
+```
+
+Notes:
+
+- A long piece takes a while to solve. Start with a few bars, then widen the range or choose **Solve all**.
+- Imported scores open in the sheet-music browser. Select a bar range, pin the fingers you want, then choose **Solve bars**. Export your fingerings from the **Export** menu.
+- `npm test` runs the unit tests and takes a few minutes. The `test:browser`, `test:passages` and `test:sheet` scripts drive the built `dist/index.html` in Chrome, so run `npm run build` first.
+- Details of every step are in [Develop and reproduce](#develop-and-reproduce).
+
 ## Guiding principle for good fingering
 
 **Prefer fingerings that let the keys support the arm as its weight passes from finger to finger.** In a connected phrase, the next finger should be ready to take the weight before the previous one releases. This makes finger legato both a musical and an ergonomic goal: the pianist can carry the line without repeatedly lifting and holding up the arm.
@@ -434,4 +473,8 @@ stretch can be inspected even when recruitment cannot balance the pose.
 - [3D viewer](src/view/scene.ts) · [geometry](src/view/models.ts) · [audio](src/audio.ts) · [piano roll](src/view/roll.ts)
 - [Simulation tests](tests/simulation.test.ts) · [measurement tests](tests/stress.test.ts) · [browser verification](tests/browser.mjs)
 
-The standalone build embeds third-party notices for MyoSim, OpenSheetMusicDisplay, xmldom, fflate, Three.js, midi-file, Lucide and Inter in the HTML template named `licenses`.
+The standalone build embeds third-party notices for MuJoCo, MyoSim, OpenSheetMusicDisplay, xmldom, fflate, Three.js, midi-file, Lucide and Inter in the HTML template named `licenses`.
+
+## License
+
+Keyform is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attributions. It uses [MuJoCo](research/LICENSE-MuJoCo) (Apache 2.0, © 2021 DeepMind Technologies Limited) and the [MyoSim MyoHand model](research/LICENSE-MyoSim) (Apache 2.0).

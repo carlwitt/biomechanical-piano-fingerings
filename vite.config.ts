@@ -5,7 +5,8 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 const licenses = ['opensheetmusicdisplay/LICENSE', 'opensheetmusicdisplay/build/opensheetmusicdisplay.min.js.LICENSE.txt',
   'fflate/LICENSE', '@xmldom/xmldom/LICENSE', 'three/LICENSE', 'midi-file/LICENSE.md', 'lucide/LICENSE', '@fontsource-variable/inter/LICENSE']
   .map(file => file + '\n' + readFileSync('node_modules/' + file, 'utf8'))
-  .concat('MuJoCo (@mujoco/mujoco, WebAssembly) · Google DeepMind\n' +
+  .concat('MuJoCo (@mujoco/mujoco, WebAssembly)\nCopyright 2021 DeepMind Technologies Limited\n' +
+    readFileSync('research/LICENSE-MuJoCo', 'utf8'),
     'MyoSim MyoHand (joint data, dimensions and reduced muscle model)\nCopyright 2025 Vikash Kumar, Vittorio Caggiano\n' +
     readFileSync('research/LICENSE-MyoSim', 'utf8'))
   .join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')

@@ -1,0 +1,20 @@
+Keyform
+Copyright 2026 Carl Witt
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software and model data from third parties:
+
+MuJoCo (@mujoco/mujoco 4.2.0, WebAssembly build)
+Copyright 2021 DeepMind Technologies Limited
+Apache License, Version 2.0. See research/LICENSE-MuJoCo.
+https://github.com/google-deepmind/mujoco
+
+MyoSim MyoHand 0.2.5 (joint data, dimensions and reduced muscle model)
+Copyright 2025 Vikash Kumar, Vittorio Caggiano
+Apache License, Version 2.0. See research/LICENSE-MyoSim.
+https://github.com/MyoHub/myo_sim
+
+The standalone build also embeds the licenses of its npm dependencies
+(OpenSheetMusicDisplay, xmldom, fflate, Three.js, midi-file, Lucide and
+Inter) in the HTML template named `licenses`.
