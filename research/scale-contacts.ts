@@ -15,7 +15,7 @@ const controls = [
   ['Ab', 'descending', '54321321'],
   ['Bb', 'descending', '55432132'],
 ] as const
-const base = new URL('../examples/major-scales.comparison.json', import.meta.url)
+const base = new URL('results/major-scales.comparison.json', import.meta.url)
 const cases: {
   key: string
   direction: string

@@ -1,11 +1,50 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compareTransfers, sample, twoTouches } from '../research/transfers.ts'
+import { scoreBook } from '../src/engine/book.ts'
 import { assess } from '../src/engine/ergonomics.ts'
+import { readMusicXML } from '../src/engine/musicxml.ts'
 import { digit, rows, asCsv } from '../src/engine/report.ts'
-import { HZ } from '../src/engine/simulate.ts'
-import { directionalSquared, transferCost, TransferLoad, TRANSFER_WINDOW } from '../src/engine/transfer.ts'
+import { HZ, simulate } from '../src/engine/simulate.ts'
+import { directionalSquared, legatoCost, legatoPenalty, transferCost, TransferLoad, TRANSFER_WINDOW } from '../src/engine/transfer.ts'
 import { STRIDE } from '../src/engine/stress.ts'
+
+test('legato favors a supported handoff over a long-finger crossing, including across other-hand attacks', () => {
+  const a = { pitch: 66, start: 0, end: .2, velocity: 60, side: 'left' as const, finger: 2 }
+  const b = { ...a, pitch: 69, start: .2, end: .4, finger: 4 }
+  const chord = [80, 84].map(pitch => ({ ...a, pitch, start: .1, side: 'right' as const }))
+  const notes = [a, ...chord, b]
+  const crossing = legatoCost(a, b)
+  assert.ok(crossing > legatoCost({ ...a, finger: 1 }, b))
+  assert.equal(legatoCost({ ...a, side: 'right', finger: 4 }, { ...b, side: 'right', finger: 2 }), crossing)
+  assert.equal(legatoCost({ ...a, end: .1 }, b), 0)
+  assert.equal(legatoCost(a, { ...b, pitch: a.pitch }), 0)
+  assert.ok(legatoPenalty(notes, notes) > 0)
+  const supported = [{ ...a, finger: 4 }, ...chord, { ...b, finger: 3 }]
+  assert.equal(legatoPenalty(notes, supported), 0)
+  assert.ok(legatoPenalty(notes, [{ ...supported[0], end: .12 }, ...supported.slice(1)]) > 0)
+})
+
+test('Clair de lune bar 41 connects F-sharp to A without crossing long fingers, alone and into bar 42', () => {
+  const file = new URL('../examples/clair-de-lune-claude-debussy.mxl', import.meta.url)
+  const book = scoreBook(readMusicXML(readFileSync(file), 'Clair de lune'))
+  const first = book.labels.indexOf('41')
+  for (const last of [first, first + 1]) {
+    const r = simulate(book.excerpt({ first, last }))
+    assert.ok(assess(r).possible, assess(r).reason)
+    const left = r.quality.pairs.flatMap((hit, i) =>
+      hit?.side === 'left' && r.score.notes[i].start < book.times[first + 1] - book.times[first] ? [hit] : [])
+    assert.equal(left.length, 18)
+    const [sharp, a] = left.slice(3, 5)
+    assert.deepEqual([sharp.pitch, a.pitch], [66, 69])
+    assert.ok(sharp.finger > a.finger)
+    assert.ok(a.start - sharp.end <= 1 / HZ)
+    if (first === last) {
+      for (const [i, n] of left.slice(1).entries()) assert.ok(n.start - left[i].end <= 1 / HZ)
+    }
+  }
+})
 
 test('direction follows the moving flexion axis and the load window includes both acceleration signs', () => {
   const axis = { x: 0, y: 0, z: -1 }

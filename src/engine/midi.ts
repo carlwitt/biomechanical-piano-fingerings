@@ -1,6 +1,7 @@
 import midiFile from 'midi-file'
 import type { MidiEvent } from 'midi-file'
-import type { Note, Score, PedalSpan } from './types.ts'
+import { pedals } from './pedal.ts'
+import type { Note, Score, Pedals, PedalSpan } from './types.ts'
 import { clamp } from './types.ts'
 
 export function scoreFromNotes(name: string, bpm: number, notes: Note[]): Score {
@@ -22,12 +23,12 @@ export function readMidi(bytes: Uint8Array, name: string): Score {
     return track.map(event => ({ ticks: ticks += event.deltaTime, index, event }))
   }).sort((a, b) => a.ticks - b.ticks)
   const notes: Note[] = []
-  const pedal: PedalSpan[] = []
+  const spans: Required<Pedals> = { pedal: [], soft: [], sostenuto: [] }
   const tempos: NonNullable<Score['tempos']> = [{ time: 0, quarter: 0, bpm: 120 }]
   const keys: NonNullable<Score['keys']> = []
   let meter: Score['meter']
   const meters: NonNullable<Score['meters']> = []
-  let down: number | undefined
+  const down: Partial<Record<keyof Pedals, number>> = {}
   const open = new Map<number, Note[]>()
   let seconds = 0, lastTick = 0, tempo = 500000, bpm = 120
   for (const { ticks, index, event } of events) {
@@ -51,13 +52,15 @@ export function readMidi(bytes: Uint8Array, name: string): Score {
       tempos.push({ time: seconds, quarter: ticks / header.ticksPerBeat, bpm: 60e6 / tempo })
       if (!notes.length) bpm = Math.round(60e6 / tempo)
     }
-    // A single damper pedal serves the whole instrument. Interpret
-    // CC64 on either track as the commanded state of that switch.
-    if (event.type === 'controller' && event.controllerType === 64) {
-      if (event.value >= 64) down ??= seconds
-      else if (down != null) {
-        if (seconds > down) pedal.push({ start: down, end: seconds })
-        down = undefined
+    // Each pedal is shared by both hands, even when both tracks send it.
+    if (event.type === 'controller') {
+      const pedal = pedals.find(p => p.cc === event.controllerType)
+      if (!pedal) continue
+      const { name } = pedal, start = down[name]
+      if (event.value >= 64) down[name] ??= seconds
+      else if (start != null) {
+        if (seconds > start) spans[name].push({ start, end: seconds })
+        delete down[name]
       }
     }
     if (event.type !== 'noteOn' && event.type !== 'noteOff') continue
@@ -75,19 +78,23 @@ export function readMidi(bytes: Uint8Array, name: string): Score {
   }
   for (const queue of open.values())
     for (const n of queue) n.end = Math.max(n.start + .1, seconds)
-  if (down != null && seconds > down) pedal.push({ start: down, end: seconds })
+  for (const { name } of pedals) {
+    const start = down[name]
+    if (start != null && seconds > start) spans[name].push({ start, end: seconds })
+  }
   // Some type 1 scores double a real note on another staff with a
   // zero-tick note. Only discard that exact, redundant placeholder.
   const keyOf = (n: Note) => n.pitch + '/' + n.start
   const audible = new Set(notes.filter(n => n.end > n.start).map(keyOf))
   const clean = notes.filter(n => n.end > n.start || !audible.has(keyOf(n)))
   for (const n of clean) if (n.end === n.start) n.end += .001
-  return { ...scoreFromNotes(name, bpm, clean), tempos, meter, meters, keys, pedal, duplicates: notes.length - clean.length }
+  return { ...scoreFromNotes(name, bpm, clean), tempos, meter, meters, keys, ...spans, duplicates: notes.length - clean.length }
 }
 
 // A constant 120 BPM with 960 ticks/beat encodes the measured wall-clock
 // times to within 0.27 ms, even if the source had a changing tempo.
-export function writeMidi(notes: Note[], pedal: PedalSpan[] = []): Uint8Array<ArrayBuffer> {
+export function writeMidi(notes: Note[], commands: Pedals | PedalSpan[] = []): Uint8Array<ArrayBuffer> {
+  const spans = Array.isArray(commands) ? { pedal: commands } : commands
   const ticks = (time: number) => Math.max(0, Math.round(1920 * time))
   const track: MidiEvent[] = [
     { deltaTime: 0, type: 'trackName', text: 'Keyform' },
@@ -102,10 +109,10 @@ export function writeMidi(notes: Note[], pedal: PedalSpan[] = []): Uint8Array<Ar
       { tick: Math.max(start + 1, ticks(n.end)), event: { ...info, type: 'noteOff' as const, velocity: 0 } },
     ]
   })
-  for (const span of pedal) {
+  for (const { name, cc } of pedals) for (const span of spans[name] ?? []) {
     for (const channel of [0, 1]) {
       for (const [time, value] of [[span.start, 127], [span.end, 0]]) {
-        events.push({ tick: ticks(time), event: { type: 'controller', channel, deltaTime: 0, controllerType: 64, value } })
+        events.push({ tick: ticks(time), event: { type: 'controller', channel, deltaTime: 0, controllerType: cc, value } })
       }
     }
   }

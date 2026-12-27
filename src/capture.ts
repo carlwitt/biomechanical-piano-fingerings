@@ -1,8 +1,11 @@
 import style from './style.css?inline'
 import { pianoTone } from './audio.ts'
-import { importedFingers, simulateFingering } from './engine/ergonomics.ts'
-import { HZ, simulate } from './engine/simulate.ts'
-import { pedalAt } from './engine/pedal.ts'
+import loadMujoco from '@mujoco/mujoco'
+import handXML from './engine/myohand-muscles.xml?raw'
+import { withMuscles } from './engine/muscles.ts'
+import { simulateImported } from './engine/ergonomics.ts'
+import { HZ } from './engine/simulate.ts'
+import { pedalIndicators } from './view/pedals.ts'
 import { defaults, pitchName } from './engine/types.ts'
 import type { Score, Mode, Side } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
@@ -15,14 +18,15 @@ let draw: (t: number) => void
 let audio: Float32Array
 export async function prepare(score: Score, mode: Mode, stress = false, lockStaffHands = true) {
   const settings = { ...defaults, mode, lockStaffHands }
-  const pins = importedFingers(score, settings)
-  const result = Object.keys(pins).length ? simulateFingering(score, settings, pins) : simulate(score, settings)
+  const { result } = withMuscles(await loadMujoco(), handXML,
+    scoreMuscles => simulateImported(score, settings, { scoreMuscles }))
   const sheet = document.createElement('style')
   sheet.textContent = style + `
     header{height:54px}.brand{color:var(--mint);font-size:20px}
     #title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .clock{margin-left:auto}.legend{left:28px;right:28px;justify-content:space-between}
     .legend span{font-size:14px}.legend strong{font-weight:550;color:var(--color)}
+    #pedal-labels{display:flex;gap:12px}
     #roll{height:132px;border-radius:0}#stage{min-height:0}
     .measuring #roll{height:172px}.measure svg{height:104px}
     .measure-head{padding:0 20px;height:34px}
@@ -39,7 +43,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
       <div id="scene"></div>
       <div class="legend">
         <span class="left"><b></b>Left hand<strong id="left"></strong></span>
-        <span id="pedal">Sustain</span>
+        <div id="pedal-labels"><span id="soft">Soft</span><span id="sostenuto">Sostenuto</span><span id="pedal">Sustain</span></div>
         <span class="right"><strong id="right"></strong>Right hand<b></b></span>
       </div>
     </section>
@@ -53,7 +57,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
   const el = (id: string) => document.getElementById(id)!
   el('title').textContent = score.name
   const clock = musicalClock(score)
-  el('pedal').hidden = !result.pedaling.events.length
+  for (const name of ['soft', 'sostenuto', 'pedal'] as const) el(name).hidden = !score[name]?.length
   const scene = createScene(el('scene'))
   const roll = timeline(el('roll'), () => {}, () => {})
   const maps = stress ? heatmaps(el('maps')) : null
@@ -72,7 +76,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
     scene.time(sample / HZ)
     roll.time(t)
     el('now').textContent = clock.label(t)
-    el('pedal').classList.toggle('on', pedalAt(result.pedaling.events, t) >= 0)
+    pedalIndicators(result, t)
     if (maps) {
       maps(result, sample)
       const contact = contactName(result.measures, sample)

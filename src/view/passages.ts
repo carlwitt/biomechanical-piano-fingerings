@@ -12,10 +12,12 @@ export function passages(solve: (range?: Range) => void, back: () => void) {
     host = $('score-page'),
     scroll = $('score-scroll'),
     strip = $('bar-strip')
-  const go = select('go-bar'),
+  const preset = select('bar-preset'),
+    go = select('go-bar'),
     from = select('first-bar'),
     to = select('last-bar'),
     zoom = select('score-zoom')
+  let presets: Range[] = []
   let book: Book,
     anchor = 0,
     focus = 0,
@@ -32,6 +34,7 @@ export function passages(solve: (range?: Range) => void, back: () => void) {
     const start = times[first],
       stop = last === total() - 1 ? end : Math.min(end, times[last + 1])
     const count = score.notes.filter((n) => n.start < stop - 1e-8 && n.end > start + 1e-8).length
+    preset.selectedIndex = 1 + presets.findIndex(r => r.first === first && r.last === last)
     from.selectedIndex = first
     to.selectedIndex = last
     go.selectedIndex = focus
@@ -115,6 +118,11 @@ export function passages(solve: (range?: Range) => void, back: () => void) {
   window.addEventListener('pointercancel', () => {
     dragging = false
   })
+  preset.onchange = () => {
+    const selected = presets[preset.selectedIndex - 1]
+    anchor = selected.first
+    choose(selected.last, true)
+  }
   from.onchange = () => {
     anchor = Math.max(from.selectedIndex, to.selectedIndex)
     choose(from.selectedIndex, true)
@@ -213,9 +221,14 @@ export function passages(solve: (range?: Range) => void, back: () => void) {
       if (!panel.hidden) void render()
     }, 120)
   }).observe(scroll)
-  function show(next: Book, canReturn: boolean, selected?: Range) {
+  function show(next: Book, canReturn: boolean, selected?: Range, shortcuts: Range[] = []) {
     if (book !== next) {
       book = next
+      presets = shortcuts
+      $('preset-label').hidden = !presets.length
+      const custom = new Option('Custom', '')
+      custom.disabled = true
+      preset.replaceChildren(custom, ...presets.map(r => new Option(barLabel(book.labels, r))))
       for (const field of [from, to, go])
         field.replaceChildren(...book.labels.map((label, i) => new Option(label, String(i))))
       anchor = focus = page = 0

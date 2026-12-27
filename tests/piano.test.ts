@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { assess } from '../src/engine/assessment.ts'
+import { pedalStudy } from '../src/engine/examples.ts'
+import { keys, Keyboard, travelAt } from '../src/engine/keyboard.ts'
+import { HZ, simulate } from '../src/engine/simulate.ts'
+
+test('every natural and sharp strikes once from pad travel, then releases', () => {
+  const board = new Keyboard()
+  for (let frame = 0; frame <= HZ; frame++) {
+    const t = frame / HZ
+    const depth = Math.max(0, Math.min(.98, (t - .1) / .04, (.5 - t) / .024))
+    board.step(keys.map(k => {
+      const z = k.front - 15
+      return { side: 'right', finger: 2, radius: 8, point: { x: k.x, y: k.top + 8 - depth * travelAt(k, z), z } }
+    }), t, 1 / HZ)
+  }
+  assert.deepEqual(board.strikes.map(h => h.pitch), keys.map(k => k.pitch))
+  assert.ok(board.strikes.every(h => h.start < h.end && h.finger === 2))
+  assert.ok(board.depths.every(v => v === 0))
+})
+
+test('the three-pedal study preserves key releases, soft attacks and independent sounding tails', () => {
+  const r = simulate(pedalStudy)
+  assert.ok(assess(r).possible)
+  assert.equal(r.quality.matched, 8)
+  assert.equal(r.quality.extra.length, 0)
+  const [normal, soft, bass, e, g, ...sustained] = r.sounding
+  assert.equal(normal.soft, 0)
+  assert.equal(soft.soft, 1)
+  assert.ok(r.strikes[2].end < 2.65)
+  assert.equal(bass.end, 3.8)
+  assert.ok(e.end < 3 && g.end < 3.5)
+  assert.ok(sustained.every(n => n.end === 5.8))
+})

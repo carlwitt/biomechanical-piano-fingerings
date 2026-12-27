@@ -33,10 +33,10 @@ article{display:grid;grid-template-columns:1fr 1fr;gap:30px}
 article p{font-size:14px;margin-top:12px}
 @media(max-width:740px){body{padding:18px 14px}section{padding:13px}article{display:block}table,.key{font-size:13px}.key{gap:12px}canvas{height:198px}}
 </style>
-<header>Keyform &nbsp; / &nbsp; Clair de lune · Bars 29–30<a href="clair-de-lune-bars-29-30.score.simulated.html#t=2.669">Inspect in 3D ↗</a></header>
+<header>Keyform &nbsp; / &nbsp; Clair de lune · Bars 29–30<a href="../../dist/index.html#piece=clair&amp;bars=29-30&amp;note=19">Inspect in 3D ↗</a></header>
 <h1>Left hand · A♭3 → F3 → D♭3</h1>
 <p>Both fingerings play all 58 attacks. Only the first note changes, from the middle finger to the thumb. All other fingers are fixed. Drag the cursor to compare the same instant at 72 BPM.</p>
-<select aria-label="Descent" id="phrase"><option>Measure 1 · A♭–F–D♭</option><option>Measure 2 · G–E♭–B♭</option></select>
+<select aria-label="Descent" id="phrase"><option>Bar 29 · A♭–F–D♭</option><option>Bar 30 · G–E♭–B♭</option></select>
 <section>
 <div class="pair">
 <select aria-label="Measurement" id="metric">
@@ -86,7 +86,7 @@ function choose(){
  frame.max=times.length-1
  frame.value=passage.peak
  document.querySelector('h1').textContent='Left hand · '+labels.map(n=>n[1]).join(' → ')
- document.querySelector('header a').hash='t='+times[+frame.value].toFixed(3)
+ document.querySelector('header a').hash='piece=clair&bars=29-30&note='+[19,47][$('phrase').selectedIndex]
  document.querySelector('.scale span').textContent=times[0].toFixed(3)+' s'
  document.querySelector('.scale span:last-child').textContent=times.at(-1).toFixed(3)+' s'
  $('window').textContent=labels[0][0].toFixed(3)+' to '+passage.finish.toFixed(3)+' s'

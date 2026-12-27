@@ -1,3 +1,4 @@
+import { scoreEnd } from './pedal.ts'
 import type { Score } from './types.ts'
 
 export function quarterAt(score: Score, time: number) {
@@ -60,7 +61,7 @@ export function musicalGrid(score: Score, duration: number): Tick[] {
 // change inside a count doesn't move a note to the wrong subdivision.
 export function musicalClock(score: Score) {
   const offset = score.timeOffset ?? 0
-  const end = score.notes.reduce((t, n) => Math.max(t, n.end), score.pedal?.at(-1)?.end ?? 0)
+  const end = scoreEnd(score)
   const ticks = musicalGrid(score, end + 1e-7)
   const starts = ticks.filter(tick => tick.count === 1)
   // Draw the closing barline without inventing a new measure in the replay tail.

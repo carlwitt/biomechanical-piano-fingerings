@@ -3,19 +3,12 @@ import sys
 import subprocess
 from collections import Counter
 import numpy as np
-from extract import mj, myo_sim, FRAME, TIPS, ROOT
+from extract import mj, myo_sim, FRAME, TIPS, ROOT, enable_digit_contacts
 
 
-def verify(midi):
+def verify(midi, *options):
     model, data = myo_sim.load("myohand_r")
-    # MyoHand disables inter-digit contacts in its default collision masks.
-    # Give each digit a unique bit and enable contacts with the other four.
-    joints = model.body_jntadr[model.geom_bodyid]
-    for g in np.flatnonzero((model.geom_contype != 0) & (joints >= 3)):
-        digit = (joints[g]-3)//4
-        bit = 2 << int(digit)
-        model.geom_contype[g] = model.body_contype[model.geom_bodyid[g]] = bit
-        model.geom_conaffinity[g] = model.body_conaffinity[model.geom_bodyid[g]] = 62 ^ bit
+    enable_digit_contacts(model)
     data.qpos[:] = np.random.default_rng(42).uniform(*model.jnt_range.T)
     mj.mj_fwdPosition(model, data)
     assert any(c.dist < -1e-5 for c in data.contact), "positive control failed"
@@ -25,7 +18,7 @@ def verify(midi):
     pairs = Counter()
     deepest = {}
     seen = set()
-    with subprocess.Popen(["node", "--experimental-strip-types", ROOT/"research/poses.ts", midi],
+    with subprocess.Popen(["node", "--experimental-strip-types", ROOT/"research/poses.ts", midi, *options],
                           stdout=subprocess.PIPE) as process:
         while block := process.stdout.read(256 * 90 * 8):
             inputs = np.frombuffer(block, dtype=np.float64).reshape(-1, 90)
@@ -76,4 +69,4 @@ def verify(midi):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    verify(*sys.argv[1:])

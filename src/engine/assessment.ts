@@ -43,7 +43,8 @@ export function assess(r: Result) {
   if (first) errors.push(pitchName(first.pitch) + ' · ' + musicalClock(r.score).label(first.start))
   const load = motionLoad(r)
   const contactPenalty = r.contacts.summary.penalty
-  const handComfort = Math.max(0, Math.round(10 * (100 * (1 - load) - contactPenalty - r.body.summary.penalty)) / 10)
+  const penalties = contactPenalty + r.body.summary.penalty + r.patternPenalty + r.legatoPenalty + (r.muscles?.penalty ?? 0)
+  const handComfort = Math.max(0, Math.round(10 * (100 * (1 - load) - penalties)) / 10)
   const pedalPenalty = r.pedaling.penalty
   return {
     failed,
@@ -51,6 +52,7 @@ export function assess(r: Result) {
     reason: errors.join(' · '),
     sharedShortfallMs: r.quality.sharedShortfallMs,
     fidelityError: r.quality.fidelityError,
+    fingerChangePenalty: r.fingerChangePenalty,
     contactPenalty,
     handComfort,
     pedalPenalty,
@@ -61,11 +63,16 @@ export function assess(r: Result) {
 // Keep early releases inspectable. When choosing the best feasible replay,
 // honor the longer voice before comparing hand and pedal load.
 type Grade = ReturnType<typeof assess>
+// Preserve the raw MIDI error for reporting. One avoidable exchange per
+// transition with a repeated key costs one unit when ranking replays.
+function performanceCost(grade: Grade) {
+  return grade.fidelityError + grade.fingerChangePenalty
+}
 export function compareGrades(a: Grade, b: Grade) {
   return (
     Number(b.possible) - Number(a.possible) ||
     (a.possible && b.possible ? a.sharedShortfallMs - b.sharedShortfallMs ||
-      a.fidelityError - b.fidelityError || b.comfort - a.comfort : 0)
+      performanceCost(a) - performanceCost(b) || b.comfort - a.comfort : 0)
   )
 }
 

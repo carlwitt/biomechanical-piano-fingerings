@@ -7,8 +7,13 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.on('console', m => console.log(m.text().slice(0, 360)))
   page.on('pageerror', e => console.error(e.message, e.stack?.slice(0, 250)))
-  await page.goto(new URL(process.argv.includes('--piece') ? '../examples/clair-de-lune-claude-debussy.simulated.html' : '../dist/index.html', import.meta.url).href)
-  await page.waitForSelector('#export:enabled', { timeout: 90000 })
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  if (process.argv.includes('--piece')) {
+    await page.setInputFiles('#upload', 'examples/clair-de-lune-claude-debussy.mid')
+    await page.click('#solve-all')
+  }
+  await page.waitForSelector('#export:enabled', { timeout: process.argv.includes('--piece') ? 600000 : 90000 })
+  if (process.argv.includes('--piece') && await page.isVisible('#sheet')) await page.keyboard.press('n')
   await page.waitForTimeout(200)
   async function snapshot(id) {
     await page.waitForTimeout(250)

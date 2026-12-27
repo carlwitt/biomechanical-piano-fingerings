@@ -69,7 +69,7 @@ export async function extendedBenchmark(keys: { key: string; tonic: number }[]) 
   const csv = [Object.keys(results[0]), ...results.map((r) => Object.values(r))]
     .map((row) => row.map((x) => (typeof x === 'string' ? '"' + x.replaceAll('"', '""') + '"' : x)).join(','))
     .join('\n')
-  writeFileSync(new URL('../examples/major-scales.extended.csv', import.meta.url), csv + '\n')
+  writeFileSync(new URL('../research/results/major-scales.extended.csv', import.meta.url), csv + '\n')
   const rows = [
     '## Two octaves',
     '',

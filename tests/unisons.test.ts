@@ -1,6 +1,6 @@
+import { score as s } from '../research/controlled-passage.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { DOMParser } from '@xmldom/xmldom'
 import { readMusicXML, markedXML } from '../src/engine/musicxml.ts'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
@@ -12,10 +12,7 @@ import { plan } from '../src/engine/planner.ts'
 import { rows } from '../src/engine/report.ts'
 import { passage } from '../src/engine/explore.ts'
 
-const xml = readFileSync(new URL('../examples/clair-de-lune-bars-29-30.musicxml', import.meta.url), 'utf8')
-
-test('Dorico bar 30 maps its two G4 voices to one physical attack with the longer hold', () => {
-  const s = readMusicXML(xml, 'bars 29–30')
+test('Clair de lune bar 30 maps its two G4 voices to one physical attack with the longer hold', () => {
   const ids = s.notation!.noteIds
   assert.equal(ids.length, 59)
   assert.equal(new Set(ids).size, 58)
@@ -90,8 +87,8 @@ test('Dorico bar 30 maps its two G4 voices to one physical attack with the longe
       ])
       .sort(),
     [
-      ['2', '16th'],
-      ['3', 'eighth'],
+      ['2', 'eighth'],
+      ['5', '16th'],
     ],
   )
   assert.equal(

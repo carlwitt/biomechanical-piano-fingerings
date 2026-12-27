@@ -6,6 +6,7 @@ import { examples } from '../src/engine/examples.ts'
 import { lengths, neutral, neutralYaw, Rig, yawLimit } from '../src/engine/hand.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { poseAt, type HandPose } from '../src/engine/motion.ts'
+import { stressRequest } from '../src/engine/mujoco.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
 import { largestPart, metrics, rotationScore, STRIDE, StressRecorder, valueAt } from '../src/engine/stress.ts'
 import { defaults, type Side } from '../src/engine/types.ts'
@@ -16,6 +17,25 @@ function hand(side: Side, x: number, scale = 1): HandPose {
 
 const depths = new Float32Array(88)
 const point = (x: number, y: number, z = 0) => ({ x, y, z })
+
+test('MuJoCo requests load the written key through release, independently of the coarse replay', () => {
+  const score = scoreFromNotes('test', 100, [{ pitch: 61, start: 0, end: .5, velocity: 65 }])
+  const result = simulate(score, { ...defaults, mode: 'left' })
+  const motion = result.motions[0]
+  const gesture = motion.tracks.flat()[0]
+  gesture.lift = .1
+  result.strikes[0].end = .1
+  const { frames } = stressRequest(result, 'left', 0, .6)
+  const attack = frames[0].keys[0]
+  const hold = frames.find(f => f.time >= .4)!.keys[0]
+  assert.equal(hold.pitch, 61)
+  assert.equal(hold.finger, gesture.note.finger)
+  assert.ok(attack.forceN > hold.forceN && hold.forceN > 0)
+  assert.ok(hold.target[1] < attack.target[1])
+  assert.deepEqual(frames.at(-1)!.keys, [])
+  assert.throws(() => stressRequest(result, 'left', 0, .6,
+    new Map([[gesture.note.id, { x: 0, z: 100 }]])), /outside key/)
+})
 
 test('capsules use finite segments, including parallel and zero-length links', () => {
   const a = point(0, 0), b = point(2, 0)

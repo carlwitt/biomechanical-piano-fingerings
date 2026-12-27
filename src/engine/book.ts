@@ -1,9 +1,21 @@
 import { timeAtQuarter } from './grid.ts'
 import { indexMeasures, markedXML, notationFor } from './musicxml.ts'
 import { passage, pinsFor } from './explore.ts'
+import { pedals, scoreEnd } from './pedal.ts'
 import type { PinMap, Score, Notation, FingeringMap } from './types.ts'
 
 export type Range = { first: number; last: number }
+// Settings refer to printed bar labels, never zero-based page indices.
+export function printedRange(labels: string[], bars: string): Range {
+  const match = /^(\d+[a-z]?)(?:[-–](\d+[a-z]?))?$/i.exec(bars)
+  if (match) {
+    const first = labels.indexOf(match[1])
+    const last = labels.indexOf(match[2] ?? match[1], first)
+    if (first >= 0 && last >= first) return { first, last }
+  }
+  throw Error('Invalid bar range “' + bars + '”. Use printed bar numbers, e.g. 29-30.')
+}
+
 export function barLabel(labels: string[], { first, last }: Range) {
   return first === last ? 'Bar ' + labels[first] : 'Bars ' + labels[first] + '–' + labels[last]
 }
@@ -20,7 +32,7 @@ export function scoreBook(score: Score) {
   const crop = indexMeasures(source)
   const times = barTimes(score, source)
   const labels = times.slice(1).map((_, i) => score.barNumbers?.[i] ?? String(i + 1))
-  const end = score.notes.reduce((t, n) => Math.max(t, n.end), score.pedal?.at(-1)?.end ?? 0)
+  const end = scoreEnd(score)
   const fingers: PinMap = { ...source.pins, ...source.fingers }
   const pins: PinMap = { ...source.pins }
   const completed = new Set<number>()
@@ -30,7 +42,8 @@ export function scoreBook(score: Score) {
       first,
       last,
       bpmAt(source.barQuarters[first]),
-      score.pedal?.some((p) => p.start < times[first] - 1e-8 && p.end > times[first] + 1e-8),
+      pedals.filter(({ name }) =>
+        score[name]?.some((p) => p.start < times[first] - 1e-8 && p.end > times[first] + 1e-8)),
     )
   function excerpt(range: Range): Score {
     const { first, last } = range

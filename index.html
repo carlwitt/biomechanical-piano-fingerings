@@ -23,7 +23,7 @@
     <span class="divider"></span>
     <div class="picker">
       <button id="pieces" data-menu="piece-menu" aria-expanded="false" aria-label="Choose piece">
-        <i data-icon="FileMusic"></i><span id="piece-name">Étude in D minor</span><span id="demo">Demo</span><i data-icon="ChevronDown"></i>
+        <i data-icon="FileMusic"></i><span id="piece-name">C major scale</span><span id="demo">2 octaves</span><i data-icon="ChevronDown"></i>
       </button>
       <div id="piece-menu" class="menu" hidden>
         <div class="caption">Example passages</div>
@@ -41,7 +41,7 @@
           <button id="save-xml"><i data-icon="FileMusic"></i>MusicXML · current fingering</button>
           <button id="export-hands-xml" aria-label="Export hand-assigned MusicXML" title="Right hand on top, left hand below"><i data-icon="FileMusic"></i>MusicXML · split by hand</button>
           <button id="csv"><i data-icon="Table2"></i>Fingering report CSV</button>
-          <button id="pedal-csv"><i data-icon="Table2"></i>Pedal report CSV</button>
+          <button id="pedal-csv"><i data-icon="Table2"></i>Sustain pedal CSV</button>
           <button id="export-book" hidden title="Keep the full score with fingerings collected across passages"><i data-icon="FileMusic"></i>Full score with fingerings</button>
         </div>
       </div>
@@ -72,6 +72,7 @@
       </div>
       <div id="score-scroll"><div id="score-page"></div></div>
       <div class="browse-actions">
+        <label id="preset-label" hidden>Passage <select id="bar-preset"></select></label>
         <label>From bar <select id="first-bar"></select></label>
         <label>To bar <select id="last-bar"></select></label>
         <span id="range-info" role="status"></span>
@@ -102,7 +103,9 @@
         </div>
       </div>
       <div class="legend">
-        <span class="left"><b></b>Left hand</span><span class="right"><b></b>Right hand</span><span id="pedal" hidden>Sustain</span>
+        <span class="left"><b></b>Left hand</span><span class="right"><b></b>Right hand</span>
+        <div id="scale-fingers" role="group" aria-label="Played scale fingering" hidden></div>
+        <span id="soft" hidden>Soft</span><span id="sostenuto" hidden>Sostenuto</span><span id="pedal" hidden>Sustain</span>
       </div>
       <div class="hint"><i data-icon="Mouse"></i>Drag to orbit<span>·</span>Scroll to zoom</div>
     </section>
@@ -218,6 +221,8 @@
       <p id="staff-help">In both-hands mode the right hand plays the upper staff and the left hand plays the lower staff. Use Hand L or R on the score for one exception. Turn this off to let the solver redistribute all notes. MIDI uses the staves from the first fingering.</p>
       <label class="staff-toggle setting"><input id="arm-inertia" type="checkbox" checked aria-describedby="arm-help">Smooth wrist travel with arm inertia</label>
       <p id="arm-help">Test a smoother wrist path after fingering selection. Both paths include arm reach and effort. Use the Pianist camera to inspect the shoulders and elbows.</p>
+      <label class="staff-toggle setting"><input id="mujoco" type="checkbox" checked aria-describedby="mujoco-help">Score passive muscle tension with MuJoCo</label>
+      <p id="mujoco-help">Compare each candidate’s wrist and finger poses using 39 MyoHand muscles in this browser. Passive tension at zero activation contributes up to 3 comfort points. Key contacts determine which notes play.</p>
       <label class="setting">MyoHand scale <output id="scale-label"></output>
         <input type="range" name="scale" id="scale" min="80" max="120" step="1" value="100" aria-describedby="scale-help">
       </label>
@@ -272,17 +277,18 @@
     <section class="motion-checks" aria-labelledby="check-title">
       <div class="check-heading"><strong id="check-title">Motion checks</strong><span id="check-status"></span></div>
       <div id="peaks"></div>
-      <p>Choose a peak to inspect it. Acceleration is shown against engineering limits in m/s². Transfer scores recent directional effort out of 100. Hand checks run at 360 Hz. Arm reach is checked at 60 Hz with a 1 mm tolerance. Reversal travel measures wrist detours over 200 ms. Arm collisions and muscle forces are untested.</p>
+      <p>Choose a peak to inspect it. Acceleration is shown against engineering limits in m/s². Transfer scores recent directional effort out of 100. Hand checks run at 360 Hz. Arm reach is checked at 60 Hz with a 1 mm tolerance. Reversal travel measures wrist detours over 200 ms. Arm collisions and active muscle recruitment are untested.</p>
       <p id="angular"></p>
       <p id="arm-summary"></p>
       <p id="contact-summary"></p>
+      <p id="muscle-summary" hidden></p>
     </section>
     <button id="pedal-report" hidden></button>
-    <p><span id="duplicates"></span>Each key attack is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain. Select a row to inspect the strike or its Transfer value to follow the fingertip.</p>
+    <p><span id="duplicates"></span>Each key attack is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain and sostenuto. Select a row to inspect the strike or its Transfer value to follow the fingertip.</p>
     <label class="filter" hidden><input type="checkbox" id="differences"> <span></span></label>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Bar · count</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Estimated force on the key and maximum external joint moment in the digit">N / N·m</th><th title="Edge margin at attack and fraction of 4 mm offsets that leave the key">Margin / loss</th><th title="Largest contact displacement while the key stays depressed">Drift</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
+        <thead><tr><th>Bar · count</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain and sostenuto">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Estimated force on the key and maximum external joint moment in the digit">N / N·m</th><th title="Edge margin at attack and fraction of 4 mm offsets that leave the key">Margin / loss</th><th title="Largest contact displacement while the key stays depressed">Drift</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
         <tbody id="report"></tbody>
       </table>
     </div>
@@ -332,17 +338,19 @@
     <p>Open Passages in sheet music to choose another range. The overview shows note density, with fingered bars in mint. Export in the top bar saves the active replay or a full MusicXML score with the fingerings collected so far. Only the active replay has been simulated as a continuous performance.</p>
     <h3>Inspect the performance</h3>
     <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
+    <h3>Practice a scale</h3>
+    <p>Choose a right- or left-hand C major scale from the piece menu. The numbers below the keyboard show which fingers played each note. Spaces mark thumb crossings. Select a digit to inspect the attack. Each run plays the turning note once.</p>
     <h3>Edit a fingering</h3>
     <p>Press N to open the score. Select a notehead or label and type 1–5 to pin that finger. Violet marks your selection. The letter beside the pitch shows the hand. Use the note arrows to step through a chord. Delete, Backspace or 0 releases a pin.</p>
     <p>Staff lock assigns the upper staff to the right hand and the lower staff to the left. Turn it off to allow hand changes, then type L or R before a number or tap a hand and finger. Switching the lock recomputes the score and keeps your pins.</p>
     <p>Use Hand L or R (Shift+L or Shift+R) to pin just the hand, even across a locked staff. Choose Solve free notes to pick the finger. A hollow dot marks a hand pin. Plain digits follow the staff. L and R prefixes mark exceptions.</p>
     <p>Press Enter or choose Solve free notes to keep the pins and plan the rest. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the replay.</p>
     <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort includes stretch, rotation, acceleration, directional transfer, arm movement, estimated joint load and sensitivity to placement. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
-    <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prioritizes shared holds, then MIDI error, then comfort. MIDI error combines onset, key and sound duration, and velocity deviations beyond one sample or two velocity steps. Lower is better. The line under the score shows sustain. Open Pedal in the fingering report to inspect the timing deduction for short presses and quick changes.</p>
+    <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prioritizes shared holds, then MIDI error plus the cost of avoidable finger switches on repeated keys, then comfort. MIDI error combines onset, key and sound duration, and velocity deviations beyond one sample or two velocity steps. Lower is better. The line under the score shows sustain. Open Sustain in the fingering report to inspect the timing deduction for short presses and quick changes.</p>
     <h3>Check hand stress</h3>
     <p>Press S to switch between the piano roll and six hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
     <h3>Understand the result</h3>
-    <p>Keyform uses MyoHand, MyoArm and MyoTorso joint geometry. Inspect the active arms and trunk in the Pianist camera. The keyboard measures key travel at 360 Hz. The roll, sound and exported MIDI come from key presses. Red outlines mark missed notes.</p>
+    <p>Keyform uses MyoHand, MyoArm and MyoTorso joint geometry. Inspect the active arms and trunk in the Pianist camera. Hands are sampled at 360 Hz. MuJoCo estimates passive tension from wrist and finger poses at 60 Hz when enabled. The roll, sound and exported MIDI come from measured attacks. Red outlines mark missed notes.</p>
     <p>The solver can anticipate grace notes, spread wide chords under the sustain pedal and release keys early. It can miss or add notes. Review the fingering report to inspect differences. MyoHand checks are kinematic. They cannot establish human playability.</p>
     <div class="shortcuts">
       <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> Step</span>

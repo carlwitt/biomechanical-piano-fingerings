@@ -1,6 +1,6 @@
 import { assess } from '../engine/assessment.ts'
 import { musicalClock, quarterAt } from '../engine/grid.ts'
-import { pedalAt, pedalFlags, pedalReference } from '../engine/pedal.ts'
+import { pedalAt, pedalFlags, pedalReference, pedals } from '../engine/pedal.ts'
 import type { Result } from '../engine/simulate.ts'
 import { clamp, type Notation } from '../engine/types.ts'
 import { percent } from './score.ts'
@@ -8,10 +8,19 @@ import { percent } from './score.ts'
 const $ = (id: string) => document.getElementById(id)!
 const ms = (s: number | null) => (s == null ? '—' : (1000 * s).toFixed(1))
 
+export function pedalIndicators({ score }: Result, time: number) {
+  for (const { name } of pedals) {
+    const spans = score[name]
+    if (spans?.length) $(name).classList.toggle('on', pedalAt(spans, time) >= 0)
+  }
+}
+
 export function pedalSummary(result: Result) {
+  for (const { name } of pedals) $(name).hidden = !result.score[name]?.length
+  pedalIndicators(result, 0)
   const { events, flagged, penalty } = result.pedaling
   const label =
-    'Pedal · ' +
+    'Sustain · ' +
     events.length +
     (events.length === 1 ? ' press' : ' presses') +
     (penalty ? ' · −' + penalty.toFixed(1) + ' pts' : '') +

@@ -24,7 +24,7 @@ type Case = {
   alternatives: string[]
   exact: boolean
 }
-const base = new URL('../examples/major-scales.comparison.json', import.meta.url)
+const base = new URL('results/major-scales.comparison.json', import.meta.url)
 const cases: Case[] = JSON.parse(readFileSync(base, 'utf8')).results
 const seq = (p: Plan) => p.assignments.map((n) => n.finger).join('')
 const round = (x: number) => Number(x.toFixed(3))

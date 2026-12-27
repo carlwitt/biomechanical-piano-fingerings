@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { scoreBook } from '../src/engine/book.ts'
+import { printedRange, scoreBook } from '../src/engine/book.ts'
 import { notationFor, readMusicXML, markedXML } from '../src/engine/musicxml.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { musicalGrid } from '../src/engine/grid.ts'
@@ -116,4 +116,13 @@ test('a passage can be extracted from a source longer than a full simulation', (
   const ending = book.excerpt({ first: i, last: i })
   assert.equal(ending.notes.length, 1)
   assert.ok(ending.notes[0].end <= 3)
+})
+
+test('passage settings use inclusive printed bar labels and reject invalid ranges', () => {
+  const labels = ['0', '12', '13', '15a', '16']
+  assert.deepEqual(printedRange(labels, '0'), { first: 0, last: 0 })
+  assert.deepEqual(printedRange(labels, '12-13'), { first: 1, last: 2 })
+  assert.deepEqual(printedRange(labels, '15a–16'), { first: 3, last: 4 })
+  for (const invalid of ['', '1-2', '16-12', '12-', '12-13-16', '13-14'])
+    assert.throws(() => printedRange(labels, invalid), /Invalid bar range/)
 })

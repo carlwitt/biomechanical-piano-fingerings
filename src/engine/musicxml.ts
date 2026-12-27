@@ -3,13 +3,14 @@ import { unzipSync } from 'fflate'
 import { quarterAt } from './grid.ts'
 export { quarterAt } from './grid.ts'
 import { scoreFromNotes } from './midi.ts'
-import { pedalReference } from './pedal.ts'
+import { pedalReference, pedals, pedalsEnd } from './pedal.ts'
 import {
   clamp,
   type Choice,
   type PinMap,
   type FingeringMap,
   type Notation,
+  type Pedals,
   type Score,
   type Side,
   type Source,
@@ -83,6 +84,18 @@ type Attack = {
 }
 const handComment = /^Keyform hand ([LR])( suggested| only| override)?$/
 
+// Only the opening mark names the middle pedal. Its later marks use
+// the same number and otherwise look like ordinary damper directions.
+function pedalCommand(mark: XmlElement, sostenuto: Set<string>) {
+  const type = mark.getAttribute('type')
+  if (!type || !['start', 'stop', 'change', 'resume', 'sostenuto'].includes(type)) return
+  const number = mark.getAttribute('number') ?? '1'
+  if (type === 'sostenuto') sostenuto.add(number)
+  const name = sostenuto.has(number) ? 'sostenuto' : 'pedal'
+  if (type === 'stop') sostenuto.delete(number)
+  return { name, kind: type === 'sostenuto' ? 'start' : type } as const
+}
+
 // Playback-only damper instructions also need a printable direction.
 // Leave the original sound, tempo and dynamics intact.
 function markSound(item: XmlElement, type: string, staff: number, offset: number) {
@@ -116,7 +129,8 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
   if (!parts.length) throw Error('MusicXML has no parts.')
   const attacks: Attack[] = []
   const tempos = new Map<number, number>([[0, 120]])
-  const pedals: { quarter: number; kind: string; print?: (kind: string) => void }[] = []
+  type Command = { quarter: number; kind: string; print?: (kind: string) => void }
+  const commands: Record<keyof Pedals, Command[]> = { pedal: [], sostenuto: [], soft: [] }
   const barQuarters = [0]
   const meters: NonNullable<Score['meters']> = []
   const measures = parts.map((p) => children(p, 'measure'))
@@ -129,6 +143,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
     clefs: new Map<number, string>(),
     transpose: 0,
     ties: new Map<string, Attack>(),
+    sostenuto: new Set<string>(),
   }))
   const indices = new Map<XmlElement, Attack>()
   const separateStaves = parts.length === 2 && state.every((s) => !s.grandStaff)
@@ -178,21 +193,25 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
           if (bpm > 0 && Number.isFinite(bpm)) tempos.set(at, bpm)
           const dynamic = Number(sound?.getAttribute('dynamics'))
           if (dynamic > 0) st.velocity = clamp(Math.round(dynamic * 0.9), 1, 127)
-          const mark = one(item, 'pedal')?.getAttribute('type')
-          const damper = sound?.getAttribute('damper-pedal')
-          if (mark && ['start', 'stop', 'change', 'resume'].includes(mark)) {
-            pedals.push({ quarter: at, kind: mark })
-          } else if (damper && (['yes', 'no'].includes(damper) || Number.isFinite(Number(damper)))) {
+          const marked = new Set<keyof Pedals>()
+          for (const mark of descendants(item, 'pedal')) {
+            const command = pedalCommand(mark, st.sostenuto)
+            if (!command) continue
+            marked.add(command.name)
+            commands[command.name].push({ quarter: at, kind: command.kind })
+          }
+          for (const { name, attribute } of pedals) {
+            const pedal = sound?.getAttribute(attribute)
+            if (marked.has(name) || !pedal || !(['yes', 'no'].includes(pedal) || Number.isFinite(Number(pedal)))) continue
             const offset = Number(
               value(sound!, 'offset') ||
                 (one(item, 'offset')?.getAttribute('sound') === 'yes' ? value(item, 'offset') : 0),
             )
             if (!Number.isFinite(offset)) throw Error('Invalid MusicXML pedal offset.')
-            const kind = damper === 'yes' || Number(damper) >= 50 ? 'start' : 'stop'
-            pedals.push({
+            commands[name].push({
               quarter: Math.max(0, barStart + pos + offset / st.divisions),
-              kind,
-              print: (type) => markSound(item, type, st.grandStaff ? 2 : 1, offset),
+              kind: pedal === 'yes' || Number(pedal) >= 50 ? 'start' : 'stop',
+              print: name === 'pedal' ? (type) => markSound(item, type, st.grandStaff ? 2 : 1, offset) : undefined,
             })
           }
           continue
@@ -361,28 +380,31 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
   const noteIds = descendants(root, 'note')
     .filter((n) => one(n, 'pitch'))
     .map((n) => ids.get(indices.get(n)!) ?? -1)
-  let down: number | undefined
-  score.pedal = []
   // Keep release and press at the same timestamp as two edges. A map
   // keyed just by time loses the lift on an immediate retake.
-  const printed = new Set(pedals.filter((p) => !p.print).map((p) => p.quarter))
-  pedals.sort((a, b) => a.quarter - b.quarter)
-  for (const [i, { quarter, kind, print }] of pedals.entries()) {
-    const t = seconds(quarter)
-    if (down != null && (kind === 'stop' || kind === 'change')) {
-      if (t > down) score.pedal.push({ start: down, end: t })
-      down = undefined
-      // A printed retake already covers the slightly earlier playback lift.
-      const next = pedals[i + 1]
-      const retake = next?.kind === 'change' && seconds(next.quarter) - t < pedalReference.up
-      if (!printed.has(quarter) && !retake) print?.('stop')
+  for (const { name } of pedals) {
+    let down: number | undefined
+    const events = commands[name].sort((a, b) => a.quarter - b.quarter)
+    const printed = new Set(events.filter((p) => !p.print).map((p) => p.quarter))
+    const spans = []
+    for (const [i, { quarter, kind, print }] of events.entries()) {
+      const t = seconds(quarter)
+      if (down != null && (kind === 'stop' || kind === 'change')) {
+        if (t > down) spans.push({ start: down, end: t })
+        down = undefined
+        // A printed retake already covers the slightly earlier playback lift.
+        const next = events[i + 1]
+        const retake = next?.kind === 'change' && seconds(next.quarter) - t < pedalReference.up
+        if (!printed.has(quarter) && !retake) print?.('stop')
+      }
+      if (down == null && ['start', 'change', 'resume'].includes(kind)) {
+        down = t
+        if (!printed.has(quarter)) print?.('start')
+      }
     }
-    if (down == null && ['start', 'change', 'resume'].includes(kind)) {
-      down = t
-      if (!printed.has(quarter)) print?.('start')
-    }
+    if (down != null && seconds(barStart) > down) spans.push({ start: down, end: seconds(barStart) })
+    score[name] = spans
   }
-  if (down != null && seconds(barStart) > down) score.pedal.push({ start: down, end: seconds(barStart) })
   if (shared.size) score.unisons = unisons
   score.notation = {
     xml: serialize(root),
@@ -562,8 +584,7 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
     const beat = [4, 8, 12, 16, 24, 32].find((d) => d > length && length >= 0.86 * d)
     if (beat && n.start + beat <= next[s] && (n.start + beat) % 4 === 0) n.end = n.start + beat
   }
-  // The damper can remain down after the last written note.
-  const pedalEnd = precise(score.pedal?.at(-1)?.end ?? 0)
+  const pedalEnd = precise(pedalsEnd(score))
   const lastTick = notes.reduce((end, n) => Math.max(end, n.end), pedalEnd - 1e-7)
   const boundaries = [0]
   const signatures: string[] = []
@@ -647,6 +668,17 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
     pedalDirection(p.start, retake(i) ? 'change' : 'start')
     if (!retake(i + 1)) pedalDirection(p.end, 'stop')
     else if (spans[i + 1].start > p.end) pedalDirection(p.end, 'lift')
+  }
+  for (const { name, attribute } of pedals) {
+    if (name === 'pedal') continue
+    for (const p of score[name] ?? []) {
+      for (const edge of ['start', 'end'] as const) {
+        const tick = precise(p[edge])
+        const measure = barAt(tick + 1e-8)
+        const offset = Math.max(0, tick - boundaries[measure]).toFixed(8)
+        directions[measure] += `<sound ${attribute}="${edge === 'start' ? 'yes' : 'no'}"><offset>${offset}</offset></sound>`
+      }
+    }
   }
   // Keep the voice number of a tied note stable across barlines, even
   // if another voice finishes or starts on the opposite staff.
@@ -784,8 +816,11 @@ export function indexMeasures(source: Notation) {
   let index = 0
   const parts = children(root, 'part').map((part) => {
     const state = new Map<string, XmlElement>()
+    const sostenuto = new Set<string>()
     const bars = children(part, 'measure').map((measure) => {
       const inherited = new Map(state)
+      const incoming = [...sostenuto]
+      for (const mark of descendants(measure, 'pedal')) pedalCommand(mark, sostenuto)
       for (const attrs of children(measure, 'attributes')) {
         for (const node of children(attrs)) {
           if (
@@ -799,11 +834,11 @@ export function indexMeasures(source: Notation) {
       const ids = descendants(measure, 'note')
         .filter((n) => one(n, 'pitch'))
         .map(() => source.noteIds[index++])
-      return { measure, inherited, ids }
+      return { measure, inherited, incoming, ids }
     })
     return { part, bars }
   })
-  return (first: number, last: number, bpm: number, sustain = false): Notation => {
+  return (first: number, last: number, bpm: number, held: readonly (typeof pedals)[number][] = []): Notation => {
     const excerpt = root.cloneNode(false) as XmlElement
     const doc = root.ownerDocument!
     const noteIds: number[] = []
@@ -812,7 +847,7 @@ export function indexMeasures(source: Notation) {
       const copy = part.cloneNode(false) as XmlElement
       excerpt.appendChild(copy)
       const slice = bars.slice(first, last + 1)
-      for (const [i, { measure, ids, inherited }] of slice.entries()) {
+      for (const [i, { measure, ids, inherited, incoming }] of slice.entries()) {
         const bar = measure.cloneNode(true) as XmlElement
         copy.appendChild(bar)
         noteIds.push(...ids)
@@ -843,22 +878,31 @@ export function indexMeasures(source: Notation) {
             )
             attrs.insertBefore(node.cloneNode(true), next ?? null)
           }
-          if (part === parts[0].part) {
-            const tempo = doc.createElement('sound')
-            tempo.setAttribute('tempo', String(bpm))
-            if (sustain) {
-              const direction = doc.createElement('direction')
-              const type = doc.createElement('direction-type')
-              const mark = doc.createElement('pedal')
-              mark.setAttribute('type', 'start')
-              mark.setAttribute('line', 'yes')
-              type.appendChild(mark)
-              direction.appendChild(type)
-              const sound = doc.createElement('sound')
-              sound.setAttribute('damper-pedal', 'yes')
-              direction.appendChild(sound)
-              bar.insertBefore(direction, attrs.nextSibling)
+          const startPedal = (attribute: string, number?: string) => {
+            const direction = doc.createElement('direction')
+            const type = doc.createElement('direction-type')
+            const mark = doc.createElement('pedal')
+            mark.setAttribute('type', number ? 'sostenuto' : 'start')
+            if (number) mark.setAttribute('number', number)
+            mark.setAttribute('line', 'yes')
+            type.appendChild(mark)
+            direction.appendChild(type)
+            const sound = doc.createElement('sound')
+            sound.setAttribute(attribute, 'yes')
+            direction.appendChild(sound)
+            bar.insertBefore(direction, attrs.nextSibling)
+          }
+          const tempo = doc.createElement('sound')
+          for (const { name, attribute } of held) {
+            if (name === 'sostenuto' && incoming.length) {
+              for (const number of incoming) startPedal(attribute, number)
+            } else if (part === parts[0].part) {
+              if (name === 'pedal') startPedal(attribute)
+              else tempo.setAttribute(attribute, 'yes')
             }
+          }
+          if (part === parts[0].part) {
+            tempo.setAttribute('tempo', String(bpm))
             bar.insertBefore(tempo, attrs.nextSibling)
           }
         }

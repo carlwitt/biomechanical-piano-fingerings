@@ -29,8 +29,13 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
     if (!result) return
     const width = canvas.clientWidth, fullHeight = canvas.clientHeight
     if (!width || !fullHeight) return
-    const pedals = result.pedaling.events
-    const height = fullHeight - (pedals.length ? 20 : 0)
+    const lanes = [
+      { label: 'Soft', spans: result.score.soft ?? [] },
+      { label: 'Sost.', spans: result.score.sostenuto ?? [] },
+      { label: 'Ped.', spans: result.pedaling.events },
+    ].filter(lane => lane.spans.length)
+    const laneHeight = lanes.length > 1 ? 15 : 20
+    const height = fullHeight - lanes.length * laneHeight
     const ratio = window.devicePixelRatio || 1
     canvas.width = width * ratio
     canvas.height = fullHeight * ratio
@@ -95,23 +100,24 @@ export function timeline(el: HTMLElement, seek: (time: number) => void, drag: (s
     }
     line(0, ruler, width, ruler, '#30343e')
     line(left, ruler, left, height, '#343944')
-    if (pedals.length) {
+    for (const [i, { label, spans }] of lanes.entries()) {
+      const top = height + i * laneHeight
       c.save()
-      line(0, height, width, height, '#343944')
+      line(0, top, width, top, '#343944')
       c.fillStyle = '#c9d2dd'
-      c.font = 'italic bold 13px Georgia, serif'
-      c.fillText('Ped.', left / 2, height + 10)
+      c.font = lanes.length > 1 ? 'italic bold 11px Georgia, serif' : 'italic bold 13px Georgia, serif'
+      c.fillText(label, left / 2, top + laneHeight / 2)
       c.beginPath()
-      c.rect(left - 2, height, length + 4, 20)
+      c.rect(left - 2, top, length + 4, laneHeight)
       c.clip()
-      for (const p of pedals) {
+      for (const p of spans) {
         if (p.end < start || p.start > start + span) continue
-        const x = px(p.start), end = px(p.end), y = height + 14
-        const ink = p.short ? '#ffa66d' : '#b5c3d6'
+        const x = px(p.start), end = px(p.end), y = top + laneHeight / 2 + 4
+        const ink = 'short' in p && p.short ? '#ffa66d' : '#b5c3d6'
         line(x, y - 8, x, y, ink)
         line(x, y, end, y, ink)
         line(end, y, end, y - 8, ink)
-        if (p.severity) {
+        if ('severity' in p && p.severity) {
           c.fillStyle = '#ffa66d'
           c.beginPath()
           c.arc(x, y - 9, 2.5, 0, 2 * Math.PI)

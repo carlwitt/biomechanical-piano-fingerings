@@ -1,5 +1,5 @@
 import { scoreFromNotes } from './midi.ts'
-import type { Note } from './types.ts'
+import type { Note, Score, Side } from './types.ts'
 
 function study() {
   const bpm = 96
@@ -25,15 +25,15 @@ function study() {
   return { ...scoreFromNotes('Étude in D minor', bpm, notes), keys: [{ quarter: 0, fifths: -1, minor: true }] }
 }
 
-function scaleDemo() {
+function scaleDemo(side: Side): Score {
   const ascending = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
   const pitches = [...ascending, ...ascending.slice(0, -1).reverse()]
   const last = pitches.length - 1
   const score = scoreFromNotes('C major scale', 90, pitches.map((pitch, i) => ({
-    pitch, start: i / 3, end: (i + (i === last ? 2 : .94)) / 3,
+    pitch: side === 'right' ? pitch : pitch - 12, start: i / 3, end: (i + (i === last ? 2 : .94)) / 3,
     velocity: 62 + Math.min(i, last - i) * 4,
   })))
-  return { ...score, notes: score.notes.map(note => ({ ...note, staff: 1 as const })) }
+  return { ...score, notes: score.notes.map(note => ({ ...note, staff: side === 'right' ? 1 : 2 })) }
 }
 
 function chords() {
@@ -46,4 +46,20 @@ function chords() {
   return scoreFromNotes('Chord progression', 80, notes)
 }
 
-export const examples = [study(), scaleDemo(), chords()]
+export const pedalStudy: Score = {
+  ...scoreFromNotes('Three pedals', 120, [
+    { pitch: 60, start: 0, end: .45, velocity: 70 },
+    { pitch: 60, start: 1, end: 1.45, velocity: 70 },
+    ...[2, 4].flatMap(t => [
+      { pitch: 48, start: t, end: t + .6, velocity: 68 },
+      { pitch: 64, start: t + .75, end: t + .95, velocity: 70 },
+      { pitch: 67, start: t + 1.25, end: t + 1.45, velocity: 70 },
+    ]),
+  ]),
+  soft: [{ start: .75, end: 1.75 }],
+  sostenuto: [{ start: 2.25, end: 3.8 }],
+  pedal: [{ start: 4.25, end: 5.8 }],
+}
+
+export const rightScale = scaleDemo('right'), leftScale = scaleDemo('left')
+export const examples = [study(), rightScale, chords(), pedalStudy, leftScale]

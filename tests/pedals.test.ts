@@ -3,17 +3,72 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import midiFile from 'midi-file'
 import { assess } from '../src/engine/assessment.ts'
+import { scoreBook } from '../src/engine/book.ts'
 import { passage } from '../src/engine/explore.ts'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
 import { markedXML, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
 import { pedalAt, pedalTiming } from '../src/engine/pedal.ts'
 import { asCsv, pedalCsv } from '../src/engine/report.ts'
-import { simulate } from '../src/engine/simulate.ts'
+import { ringingEnd, simulate } from '../src/engine/simulate.ts'
 import type { PedalSpan } from '../src/engine/types.ts'
 
 const xml = readFileSync(new URL('../examples/study.musicxml', import.meta.url), 'utf8')
 const score = readMusicXML(xml, 'study')
 const timing = (pedal: PedalSpan[]) => pedalTiming({ ...score, pedal })
+
+test('overlapping pedal controllers stay independent on both MIDI channels and through MusicXML', () => {
+  const commands = {
+    soft: [{ start: .25, end: 1.5 }],
+    sostenuto: [{ start: .5, end: 2.25 }],
+    pedal: [{ start: 1, end: 3.5 }],
+  }
+  const bytes = writeMidi(score.notes, commands)
+  const events = midiFile.parseMidi(bytes).tracks.flat()
+  for (const channel of [0, 1]) {
+    const cc = events.flatMap(e => e.type === 'controller' && e.channel === channel ? [[e.controllerType, e.value]] : [])
+    assert.deepEqual(cc, [[67, 127], [66, 127], [64, 127], [67, 0], [66, 0], [64, 0]])
+  }
+  const midi = readMidi(bytes, 'controllers')
+  const printed = markedXML(notationFor(midi, {}), {})
+  assert.match(printed, /soft-pedal="yes"/)
+  assert.match(printed, /sostenuto-pedal="yes"/)
+  for (const other of [midi, readMusicXML(printed, 'playback')]) {
+    assert.deepEqual(other.soft, commands.soft)
+    assert.deepEqual(other.sostenuto, commands.sostenuto)
+    assert.deepEqual(other.pedal, commands.pedal)
+  }
+})
+
+test('numbered sostenuto and sustain directions keep separate stops when exporting a later bar', () => {
+  const mark = (type: string, number: number) => `<direction-type><pedal type="${type}" number="${number}"/></direction-type>`
+  const start = `<direction>${mark('start', 1)}${mark('sostenuto', 2)}</direction>`
+  const stop = (number: number, offset: number) =>
+    `<direction>${mark('stop', number)}<offset>${offset}</offset></direction>`
+  const source = xml.replace('<note>', start + '<note>')
+    .replace('<measure number="2">', '<measure number="2">' + stop(2, 2) + stop(1, 4))
+  const s = readMusicXML(source, 'numbered')
+  assert.deepEqual(s.sostenuto, [{ start: 0, end: 3.125 }])
+  assert.deepEqual(s.pedal, [{ start: 0, end: 3.75 }])
+  const part = scoreBook(s).excerpt({ first: 1, last: 1 })
+  const reopened = readMusicXML(part.notation!.xml, 'bar 2')
+  assert.deepEqual(reopened.sostenuto, [{ start: 0, end: .625 }])
+  assert.deepEqual(reopened.pedal, [{ start: 0, end: 1.25 }])
+})
+
+test('clipping retains the original sostenuto capture, not every note held at the cut', () => {
+  const part = passage({
+    ...score,
+    soft: [{ start: .5, end: 1.5 }],
+    sostenuto: [{ start: .25, end: 3 }],
+    pedal: [{ start: 2.75, end: 4 }],
+  }, .75, 3.5)
+  assert.deepEqual(part.soft, [{ start: 0, end: .75 }])
+  const bass = part.notes.find(n => n.pitch === 48)!
+  const later = part.notes.find(n => n.pitch === 62)!
+  assert.equal(ringingEnd(bass, part), 2.75)
+  assert.equal(ringingEnd(later, part), later.end)
+  assert.equal(ringingEnd(later, { pedal: [{ start: 0, end: 1 }], sostenuto: [{ start: .75, end: 2 }] }), 1)
+})
 
 test('timing checks separate short presses, brief lifts and rapid cycles with a bounded deduction', () => {
   assert.deepEqual(pedalTiming(score), { penalty: 0, flagged: 0, events: [] })

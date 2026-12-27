@@ -1,3 +1,4 @@
+import { passageArgs, selectBars } from './passage.ts'
 import { build } from 'vite'
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -8,15 +9,15 @@ import { basename, join } from 'node:path'
 import { readMidi } from '../src/engine/midi.ts'
 import { readMusicXML } from '../src/engine/musicxml.ts'
 
-const args = process.argv.slice(2)
+const { positional: args, bars } = passageArgs(process.argv.slice(2))
 const lockStaffHands = !args.includes('--no-staff-lock')
 const [input, output, mode = 'both', view = 'roll'] = args.filter(arg => arg !== '--no-staff-lock')
 if (!input || !output?.endsWith('.mp4') || !['left', 'right', 'both'].includes(mode) || !['roll', 'stress'].includes(view)) {
-  console.error('Usage: npm run render -- input.mid|input.musicxml|input.mxl output.mp4 [both|left|right] [roll|stress] [--no-staff-lock]')
+  console.error('Usage: npm run render -- input.mid|input.musicxml|input.mxl output.mp4 [both|left|right] [roll|stress] [--no-staff-lock] [--bars 29-30]')
   process.exit(1)
 }
 const reader = /\.(musicxml|xml|mxl)$/i.test(input) ? readMusicXML : readMidi
-const score = reader(await readFile(input), basename(input))
+const score = selectBars(reader(await readFile(input), basename(input)), bars)
 const bundle = await build({
   configFile: false, logLevel: 'error',
   build: { write: false, target: 'es2022', lib: { entry: 'src/capture.ts', formats: ['iife'], name: 'Keyform' } },
@@ -27,6 +28,8 @@ const audio = join(dir, 'piano.f32')
 let encoder
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+  // Rollup resolves import.meta.url against this base even for inline WASM.
+  await page.setContent('<base href="file:///">')
   await page.addScriptTag({ content: bundle[0].output.find(o => o.type === 'chunk').code })
   const info = await page.evaluate(([score, mode, view, lock]) =>
     Keyform.prepare(score, mode, view === 'stress', lock), [score, mode, view, lockStaffHands])

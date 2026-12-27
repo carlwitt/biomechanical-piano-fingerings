@@ -11,6 +11,18 @@ ROOT = Path(__file__).resolve().parents[1]
 TIPS = ["THtip_r", "IFtip_r", "MFtip_r", "RFtip_r", "LFtip_r"]
 
 
+def enable_digit_contacts(model, margin=0.):
+    # MyoHand disables inter-digit contacts in its default collision masks.
+    joints = model.body_jntadr[model.geom_bodyid]
+    digits = (joints - 3) // 4
+    for g in np.flatnonzero((model.geom_contype != 0) & (joints >= 3)):
+        bit = 2 << int(digits[g])
+        model.geom_contype[g] = model.body_contype[model.geom_bodyid[g]] = bit
+        model.geom_conaffinity[g] = model.body_conaffinity[model.geom_bodyid[g]] = 62 ^ bit
+        model.geom_margin[g] = max(margin, model.geom_margin[g])
+    return digits
+
+
 def rotation(axis, degrees):
     q = np.empty(4)
     mat = np.empty(9)

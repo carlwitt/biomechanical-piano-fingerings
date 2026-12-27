@@ -1,6 +1,6 @@
 # Historical scale comparison before fidelity ranking
 
-For the updated replay and the targeted contact experiment see [the follow-up](../research/scale-contacts.md). The measurements and descriptions below refer to the earlier solver.
+For the updated replay and the targeted contact experiment see [the follow-up](../scale-contacts.md). The measurements and descriptions below refer to the earlier solver.
 
 The [one-octave benchmark](./major-scales.comparison.md) matched 24 of 48 complete fingerings and 254 of 384 individual digits. All 384 attacks were reproduced with zero extras. All 24 differing primary references also passed when pinned, as did both B♭ right-hand variants. These are sampled checks on a simulated hand. The chart provides useful comparisons but cannot establish a unique human optimum.
 
@@ -57,4 +57,4 @@ Differences are computed minus primary reference, in playback order. **Positive 
 
 ## Data
 
-The [paired data](./major-scales.stress.csv) and [release sweep](./major-scales.release.csv) are historical snapshots. The [diagnostic script](../research/scale-stress.ts) can repeat the protocol on current disagreements. It now writes separate files with a `current` infix. Its `comfort` and `fullTargetComfort` columns isolate motion, while `rankedComfort` includes the new contact deductions.
+The [paired data](./major-scales.stress.csv) and [release sweep](./major-scales.release.csv) are historical snapshots. The [diagnostic script](../scale-stress.ts) can repeat the protocol on current disagreements. It now writes separate files with a `current` infix. Its `comfort` and `fullTargetComfort` columns isolate motion, while `rankedComfort` includes the new contact deductions.

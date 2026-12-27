@@ -94,7 +94,7 @@ const metadata = {
   protocol: '12 distinct major-key pitch classes; one octave, hands separately; ascending and descending independently. RH tonics C4-B4, LH C3-B3. 120 BPM eighth notes, 250 ms onsets, 200 ms holds, velocity 70, no pedal. The default solver runs without chart information. A separate pinned replay measures the primary chart.',
   caveats: 'These are published pedagogical conventions, not unique correct fingerings or a professional performance dataset. Bb RH starting finger 2 is primary; 4 is an accepted sourced alternative. Descending references reverse the ascending sequence. Reference preference uses the same feasibility, musical fidelity and comfort ranking as the solver.',
 }
-const base = new URL('../examples/major-scales.comparison', import.meta.url)
+const base = new URL('../research/results/major-scales.comparison', import.meta.url)
 writeFileSync(new URL(base.href + '.json'), JSON.stringify({ ...metadata, summary, results }, null, 2) + '\n')
 const headers = ['key', 'side', 'direction', 'reference', 'planned', 'played', 'agreement', 'exact',
   'acceptedVariant', 'matched', 'extra', 'maxCollisionMm', 'motionPassed', 'replayPassed',

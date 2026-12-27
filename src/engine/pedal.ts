@@ -1,4 +1,31 @@
-import type { PedalSpan, Score } from './types.ts'
+import type { Pedals, PedalSpan, Score } from './types.ts'
+
+// Left to right as seen by the pianist. Keep `pedal` for existing damper scores.
+export const pedals = [
+  { name: 'soft', cc: 67, attribute: 'soft-pedal' },
+  { name: 'sostenuto', cc: 66, attribute: 'sostenuto-pedal' },
+  { name: 'pedal', cc: 64, attribute: 'damper-pedal' },
+] as const
+
+export function pedalsEnd(score: Pedals) {
+  return Math.max(...pedals.map(({ name }) => score[name]?.at(-1)?.end ?? 0))
+}
+
+export function scoreEnd(score: Score) {
+  return score.notes.reduce((t, n) => Math.max(t, n.end), pedalsEnd(score))
+}
+
+export function clipPedals(score: Score, start: number, end: number): Pedals {
+  const overlaps = (p: PedalSpan) => p.start < end - 1e-8 && p.end > start + 1e-8
+  const clip = (p: PedalSpan) => ({ start: Math.max(p.start, start) - start, end: Math.min(p.end, end) - start })
+  const sostenuto = score.sostenuto?.filter(overlaps).map(p => {
+    if (p.start >= start) return { ...p, ...clip(p) }
+    // Clipping makes later notes look like opening attacks. Don't latch them.
+    const captured = p.captured ?? score.notes.filter(n => n.start <= p.start && n.end > start).map(n => n.pitch)
+    return { ...clip(p), captured }
+  })
+  return { pedal: score.pedal?.filter(overlaps).map(clip), soft: score.soft?.filter(overlaps).map(clip), sostenuto }
+}
 
 // Binary damper commands do not measure foot travel. These soft references
 // in seconds flag terse controller gestures without changing the performance.
@@ -29,7 +56,7 @@ export function pedalTiming(score: Score) {
     total += severity
     return { start, end, hold, gap, cycle, clipped, short, quick, rapid, severity }
   })
-  const duration = score.notes.reduce((end, n) => Math.max(end, n.end), Math.max(1, spans.at(-1)?.end ?? 0))
+  const duration = Math.max(1, scoreEnd(score))
   // Normalize by the musical duration, excluding the replay tail. Keep
   // the timing deduction bounded even for a very noisy controller.
   const penalty = Math.round((100 * total) / (total + 0.5 * duration)) / 10

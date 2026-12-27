@@ -1,36 +1,41 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { passageArgs, selectBars } from './passage.ts'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { basename, extname, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
+import loadMujoco from '@mujoco/mujoco'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
 import { readMusicXML, markedXML, notationFor } from '../src/engine/musicxml.ts'
-import { assess, simulateFingering, choicesOf, importedFingers } from '../src/engine/ergonomics.ts'
+import { assess, simulateImported, choicesOf } from '../src/engine/ergonomics.ts'
+import { withMuscles } from '../src/engine/muscles.ts'
 import { asCsv, peakTransfer, pedalCsv } from '../src/engine/report.ts'
 import { action } from '../src/engine/contact.ts'
 import { pedalReference } from '../src/engine/pedal.ts'
 import { TRANSFER_REFERENCE, TRANSFER_WINDOW } from '../src/engine/transfer.ts'
-import { HZ, simulate } from '../src/engine/simulate.ts'
+import { HZ } from '../src/engine/simulate.ts'
 import { defaults } from '../src/engine/types.ts'
 
 async function run() {
-  const args = process.argv.slice(2)
+  const { positional: args, bars } = passageArgs(process.argv.slice(2))
   const lockStaffHands = !args.includes('--no-staff-lock')
   const [file, output, mode = 'both'] = args.filter(arg => arg !== '--no-staff-lock')
   if (!file || !['left', 'right', 'both'].includes(mode)) {
-    throw Error('Usage: npm run simulate -- input.mid|input.musicxml|input.mxl [output.mid] [both|left|right] [--no-staff-lock]')
+    throw Error('Usage: npm run simulate -- input.mid|input.musicxml|input.mxl [output.mid] [both|left|right] [--no-staff-lock] [--bars 29-30]')
   }
   const xml = /\.(musicxml|xml|mxl)$/i.test(file)
   const base = file.replace(/\.(midi?|musicxml|mxl|xml)$/i, '')
-  const sibling = xml && (existsSync(base + '.score.simulated.html') || ['.mid', '.midi'].some(ext => existsSync(base + ext)))
-  const dest = output ?? base + (sibling ? '.score' : '') + '.simulated.mid'
+  const input = await readFile(file)
+  const source = (xml ? readMusicXML : readMidi)(input, basename(file))
+  const score = selectBars(source, bars)
+  const sibling = xml && ['.mid', '.midi'].some(ext => existsSync(base + ext))
+  const name = basename(base) + (sibling ? '.score' : '') + (bars ? '.bars-' + bars : '')
+  const dest = output ?? join('output', name + '.simulated.mid')
   if (!/^\.midi?$/i.test(extname(dest))) throw Error('The output must end in .mid or .midi')
   if (resolve(file) === resolve(dest)) throw Error('Choose a different output file.')
   const csv = dest.replace(/\.midi?$/i, '.csv')
-  const input = await readFile(file)
-  const score = (xml ? readMusicXML : readMidi)(input, basename(file))
   const settings = { ...defaults, mode: mode as typeof defaults.mode, lockStaffHands }
-  const automatic = simulate(score, settings)
-  const pins = importedFingers(score, settings)
-  const result = Object.keys(pins).length ? simulateFingering(score, settings, pins, automatic) : automatic
+  const handXML = await readFile(new URL('../src/engine/myohand-muscles.xml', import.meta.url), 'utf8')
+  const { automatic, result } = withMuscles(await loadMujoco(), handXML,
+    scoreMuscles => simulateImported(score, settings, { scoreMuscles }))
   const evaluation = assess(result)
   const reference = assess(automatic)
   console.log(evaluation.possible ? 'Possible · ergonomics ' + evaluation.comfort + '/100' :
@@ -42,19 +47,21 @@ async function run() {
     [name, { ...p, seconds: p.frame / HZ }]))
   const { pairs, extra, ...errors } = quality
   const transfer = peakTransfer(result)
+  await mkdir(dirname(dest), { recursive: true })
   await writeFile(report, JSON.stringify({
-    piece: score.name, settings: result.settings, samplesPerSecond: HZ,
+    piece: score.name, bars, settings: result.settings, samplesPerSecond: HZ,
     evaluation, automatic: reference, search: result.search,
+    muscles: result.muscles, patternPenalty: result.patternPenalty, legatoPenalty: result.legatoPenalty,
     contact: { action, ...result.contacts.summary },
     unisons: score.unisons ?? {},
     pedal: { referenceSeconds: pedalReference, ...result.pedaling },
     transfer: { windowSeconds: TRANSFER_WINDOW, referenceMps2: TRANSFER_REFERENCE,
       peak: { ...transfer, seconds: transfer.frame / HZ } },
-    handModel: 'MyoSim 0.2.5 / MyoHand (kinematics)',
+    handModel: 'MyoSim 0.2.5 / MyoHand (kinematics and passive muscle tension)',
     motion: { ...viability, upperBody: result.body.summary, peaks, overlaps: measures.overlaps },
     midi: { ...errors, inputs: score.notes.length, extra, missed: score.notes.filter((_,i)=>!pairs[i]) },
   }, null, 2) + '\n')
-  await writeFile(dest, writeMidi(result.strikes, score.pedal))
+  await writeFile(dest, writeMidi(result.strikes, score))
   await writeFile(csv, asCsv(result))
   if (result.pedaling.events.length) {
     const pedalPath = dest.replace(/\.midi?$/i, '.pedal.csv')
@@ -83,7 +90,8 @@ async function run() {
   const template = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8').catch(() => null)
   if (template) {
     const html = dest.replace(/\.midi?$/i, '.html')
-    const tag = '<meta name="keyform-midi" data-format="' + (xml ? 'xml' : 'midi') + '" data-title="' + encodeURIComponent(score.name) +
+    const tag = '<meta name="keyform-midi" data-format="' + (xml ? 'xml' : 'midi') + '" data-title="' + encodeURIComponent(source.name) +
+      (bars ? '" data-bars="' + bars : '') +
       '" data-mode="' + mode + '" data-staff-lock="' + lockStaffHands + '" content="' + input.toString('base64') + '">'
     await writeFile(html, template.replace('</head>', tag + '</head>'))
     console.log(html)

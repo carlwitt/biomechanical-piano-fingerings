@@ -1,3 +1,4 @@
+import { score } from '../research/controlled-passage.ts'
 import { chromium } from 'playwright-core'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,16 +20,6 @@ try {
     if (/^https?:/.test(r.url())) errors.push(r.url())
   })
   const snap = (id) => page.screenshot({ path: join(tmpdir(), 'keyform-' + id + '.png'), fullPage: true })
-  const open = async (suffix) => {
-    await page.goto(new URL('../examples/clair-de-lune-bars-29-30' + suffix, import.meta.url).href)
-    await page.waitForSelector('#export:enabled')
-    await page.waitForSelector('#annotations button')
-    console.log(
-      await page.innerText('#score-readout'),
-      await page.locator('#annotations button').count(),
-      errors,
-    )
-  }
   const download = async (id) => {
     const promise = page.waitForEvent('download')
     if(await page.locator('#export-menu').count()){
@@ -38,10 +29,15 @@ try {
     await page.click('#' + id)
     return readFile(await (await promise).path())
   }
-  await open('.score.simulated.html#note=41')
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await page.setInputFiles('#upload', {
+    name: 'control.musicxml', mimeType: 'application/xml', buffer: Buffer.from(score.notation.xml),
+  })
+  await page.click('#solve-all')
+  await page.waitForSelector('#export:enabled')
   const heads = page.locator('#engraving [data-note="40"]')
   const marker = page.locator('#annotations [data-id="40"]')
-  console.log('G4 noteheads', await heads.count())
+  await marker.click()
   assert.equal(await page.innerText('#note-name'), 'G4')
   await page.waitForTimeout(200)
   await snap('shared')
@@ -132,7 +128,7 @@ try {
   await page.click('#show-stress')
   await page.waitForTimeout(300)
   await snap('musical-ruler')
-  assert.match(await page.getAttribute('#roll', 'aria-valuetext'), /Bar 2, count 4/)
+  assert.match(await page.getAttribute('#roll', 'aria-valuetext'), /Bar 30, count 4/)
   const study = readMusicXML(await readFile(new URL('../examples/study.musicxml', import.meta.url)), 'study')
   const midiStudy = writeMidi(study.notes, [
     { start: 0, end: 0.01 },

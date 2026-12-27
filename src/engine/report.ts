@@ -32,7 +32,7 @@ export function rows(result: Result) {
       pedal: hit ? pedalAt(result.pedaling.events, hit.start) : -1,
       voices: input ? result.score.unisons?.[input.id] ?? 1 : 0,
       onset: hit && input ? (hit.start - input.start) * 1000 : null,
-      sounding: hit && input ? soundingError(input, hit, result.score.pedal) : null,
+      sounding: hit && input ? soundingError(input, hit, result.score) : null,
       duration: hit && input ? (hit.end - hit.start - (input.end - input.start)) * 1000 : null,
     }
   }

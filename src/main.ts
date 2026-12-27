@@ -1,22 +1,22 @@
 import './style.css'
-import clairExcerpt from '../examples/clair-de-lune-bars-29-30.musicxml?raw'
+import clairURL from '../examples/clair-de-lune-claude-debussy.mxl?url&inline'
 import {
   createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw,
 } from 'lucide'
 import { Player } from './audio.ts'
-import { examples as builtInExamples } from './engine/examples.ts'
+import { examples as builtInExamples, leftScale, rightScale } from './engine/examples.ts'
 import { readMidi, writeMidi } from './engine/midi.ts'
 import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
 import { musicalClock } from './engine/grid.ts'
 import { choicesOf } from './engine/assessment.ts'
-import { scoreBook, type Book, type Range } from './engine/book.ts'
+import { printedRange, scoreBook, type Book, type Range } from './engine/book.ts'
 import { passages } from './view/passages.ts'
 import { sheetMusic } from './view/sheet.ts'
 import { digit, rows, asCsv, peakTransfer, pedalCsv } from './engine/report.ts'
-import { pedalAt } from './engine/pedal.ts'
-import { pedalSummary, showPedals } from './view/pedals.ts'
+import { pedalSummary, showPedals, pedalIndicators } from './view/pedals.ts'
+import { scaleFingers } from './view/scale.ts'
 import { HZ, type Result } from './engine/simulate.ts'
 import { clamp, defaults, sides } from './engine/types.ts'
 import type { PinMap, Score, Mode, Settings } from './engine/types.ts'
@@ -28,7 +28,9 @@ import { timeline, formatTime } from './view/roll.ts'
 import Simulator from './worker.ts?worker&inline'
 import type { SimulationReply } from './worker.ts'
 
-const examples = [...builtInExamples, readMusicXML(clairExcerpt, 'Clair de lune · bars 29–30')]
+const exercises = [rightScale, leftScale, ...builtInExamples.filter(s => s !== rightScale && s !== leftScale)]
+const clair = { name: 'Clair de lune', bars: ['29-30', '41-42'] }
+const examples = [...exercises, clair]
 
 const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
@@ -63,6 +65,8 @@ let book: Book | undefined, activeRange: Range | undefined, cancelSolve: (() => 
 let bookIndex = -1
 const browser = passages(solveSelection, returnToReplay)
 let settings: Settings = { ...defaults }
+let importMode: Mode = defaults.mode
+let highlightFinger: ((t: number) => void) | undefined
 const explorer = alternatives((data, index, pins) => { stop(); load(data, index, false, pins) }, message)
 $('alternatives').onclick = () => {
   if (!result) return
@@ -76,7 +80,7 @@ const roll = timeline($('roll'), seek, start => {
   else if (resume) play()
 })
 const measures = measurements(roll, seek, stop)
-const sheet = sheetMusic(t => {stop();seek(t)}, data => {
+const sheet = sheetMusic(selectNote, data => {
   stop()
   const t = player.time
   load(data, example, true)
@@ -90,22 +94,26 @@ function updateClock(t: number) {
   $('now').title = 'Go to bar and count (e.g. 15 3) or time (' + formatTime(t, 3) + ')'
   position.setAttribute('aria-valuetext', 'Bar ' + bar + ', count ' + count)
 }
-function update(t: number) {
+function update(t: number, adjacent = false) {
   updateClock(t)
   position.valueAsNumber = t
   fill(position)
-  if (result?.score.pedal?.length)
-    $('pedal').classList.toggle('on', pedalAt(result.pedaling.events, t) >= 0)
+  if (result) pedalIndicators(result, t)
+  highlightFinger?.(t)
   roll.time(t)
   measures.time(t)
-  sheet.time(t)
-  scene?.time(Math.round(t * HZ) / HZ)
+  sheet.time(t, player.active)
+  scene?.time(Math.round(t * HZ) / HZ, adjacent)
 }
-function seek(time: number) {
+function seek(time: number, adjacent = false) {
   if (!result) return
   const t = clamp(time, 0, result.duration)
   player.seek(t)
-  update(t)
+  update(t, adjacent && !player.active)
+}
+function selectNote(time: number, adjacent = false) {
+  stop()
+  seek(time, adjacent)
 }
 const seekTime = $<HTMLInputElement>('seek-time')
 $('now').onclick = () => {
@@ -141,7 +149,8 @@ seekTime.onkeydown = e => {
 function step(dir: number) {
   const t = player.time
   const index = dir < 0 ? onsets.findLastIndex(time => time < t - .004) : onsets.findIndex(time => time > t + .004)
-  seek(index < 0 ? (dir < 0 ? 0 : result?.duration ?? 0) : onsets[index])
+  if (index < 0) seek(dir < 0 ? 0 : result?.duration ?? 0)
+  else seek(onsets[index], true)
 }
 function stop() {
   cancelAnimationFrame(animation)
@@ -248,10 +257,21 @@ function speedMenu(rate: number) {
     speedMenu(r)
   })
 }
+function playExample(i: number) {
+  if (i === exercises.length) {
+    const bytes = Uint8Array.from(atob(clairURL.split(',')[1]), c => c.charCodeAt(0))
+    const next = scoreBook(readMusicXML(bytes, clair.name))
+    const presets = clair.bars.map(bars => printedRange(next.labels, bars))
+    openBook(next, i, presets)
+    return
+  }
+  const score = exercises[i]
+  const mode = score === rightScale ? 'right' : score === leftScale ? 'left' : 'both'
+  compute(score, i, { ...settings, mode })
+}
 function pieceMenu() {
-  menuOptions('examples', examples.map((_, i) => i), example, i => examples[i].name,
-    i => compute(examples[i], i, i === 1 ? { ...settings, mode: 'right' } :
-      i === builtInExamples.length ? { ...settings, mode: 'both' } : settings))
+  menuOptions('examples', examples.map((_, i) => i), example, i =>
+    examples[i].name + (examples[i] === rightScale ? ' · Right hand' : examples[i] === leftScale ? ' · Left hand' : ''), playExample)
 }
 cameraMenu('Perspective')
 speedMenu(1)
@@ -273,12 +293,12 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   position.max = String(duration)
   position.value = '0'
   fill(position)
-  $('pedal').hidden = !score.pedal?.length
-  $('pedal').classList.toggle('on', score.pedal?.[0]?.start === 0)
   pedalSummary(data)
+  highlightFinger = scaleFingers($('scale-fingers'), data, selectNote)
   $('piece-name').textContent = score.name
   $('pieces').title = score.name + ' · ' + score.bpm + ' BPM · ' + score.notes.length + ' notes'
   $('demo').hidden = index < 0
+  $('demo').textContent = highlightFinger ? '2 octaves' : 'Demo'
   clock = musicalClock(score)
   updateClock(0)
   $<HTMLButtonElement>('export').disabled = false
@@ -430,28 +450,31 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   }
   job.postMessage({ score, settings: opts })
 }
+function openBook(next: Book, index: number, presets: Range[] = []) {
+  stop()
+  cancelSolve?.()
+  explorer.reset()
+  sheet.cancel()
+  result = undefined
+  settings = { ...settings, mode: index < 0 ? importMode : 'both' }
+  book = next
+  bookIndex = example = index
+  pieceMenu()
+  activeRange = undefined
+  if (document.body.classList.contains('expanded')) $('expand').click()
+  $('message').hidden = true
+  $('piece-name').textContent = next.score.name
+  $('pieces').title = next.score.name
+  $('demo').hidden = true
+  document.title = next.score.name + ' · Keyform'
+  $<HTMLButtonElement>('export').disabled = true
+  browser.show(book, false, presets[0], presets)
+}
 async function openFile(file: File) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer())
     const read = /\.(musicxml|mxl|xml)$/i.test(file.name) ? readMusicXML : readMidi
-    const next = scoreBook(read(bytes, file.name))
-    stop()
-    cancelSolve?.()
-    explorer.reset()
-    sheet.cancel()
-    result = undefined
-    book = next
-    bookIndex = example = -1
-    pieceMenu()
-    activeRange = undefined
-    if (document.body.classList.contains('expanded')) $('expand').click()
-    $('message').hidden = true
-    $('piece-name').textContent = file.name
-    $('pieces').title = file.name
-    $('demo').hidden = true
-    document.title = file.name + ' · Keyform'
-    $<HTMLButtonElement>('export').disabled = true
-    browser.show(book, false)
+    openBook(scoreBook(read(bytes, file.name)), -1)
   } catch (e) { message(e instanceof Error ? e.message : 'Invalid MIDI file.') }
 }
 const upload = $<HTMLInputElement>('upload')
@@ -484,7 +507,7 @@ $('export-book').onclick = () => {
     save(book.exportXML(),'application/vnd.recordare.musicxml+xml',' - full fingering.musicxml',book.score.name)
   }catch(e){message((e as Error).message)}
 }
-$('export-midi').onclick = () => { if (result) save(writeMidi(result.strikes, result.score.pedal), 'audio/midi', ' - simulated.mid') }
+$('export-midi').onclick = () => { if (result) save(writeMidi(result.strikes, result.score), 'audio/midi', ' - simulated.mid') }
 $('export-hands-xml').onclick = () => {
   if (!result) return
   try {
@@ -510,6 +533,7 @@ document.querySelectorAll('dialog').forEach(d => d.onclick = e => {
 $('help').onclick = () => $<HTMLDialogElement>('help-dialog').showModal()
 const scale = $<HTMLInputElement>('scale')
 const inertia = $<HTMLInputElement>('arm-inertia')
+const mujoco = $<HTMLInputElement>('mujoco')
 const staffLock = $<HTMLInputElement>('staff-lock')
 const sheetLock = $<HTMLInputElement>('sheet-staff-lock')
 sheetLock.onchange = () => {
@@ -524,6 +548,7 @@ function updateSettings() {
 function setForm(opts: Settings) {
   scale.valueAsNumber = Math.round(opts.scale * 100)
   inertia.checked = opts.armInertia !== false
+  mujoco.checked = opts.mujoco !== false
   staffLock.checked = opts.lockStaffHands !== false
   document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
   updateSettings()
@@ -540,8 +565,11 @@ $('reset').onclick = () => setForm(defaults)
 $('model').onsubmit = e => {
   e.preventDefault()
   const mode = new FormData($<HTMLFormElement>('model')).get('mode') as Mode
+  // The opening exercise is right-handed. Only an explicit settings
+  // submission should change the preferred hand for newly imported files.
+  importMode = mode
   $<HTMLDialogElement>('settings-dialog').close()
-  const next={mode,scale:scale.valueAsNumber/100,lockStaffHands:staffLock.checked,armInertia:inertia.checked}
+  const next={mode,scale:scale.valueAsNumber/100,lockStaffHands:staffLock.checked,armInertia:inertia.checked,mujoco:mujoco.checked}
   if(browser.visible())settings=next
   else if(result)compute(result.score,example,next,sheet.pins())
 }
@@ -561,6 +589,7 @@ function showReport() {
     ['Mean hold error', q.duration == null ? '—' : metric(q.duration)],
     ['Mean velocity error', q.velocity?.toFixed(1) ?? '—'],
     ['MIDI error', q.matched ? q.fidelityError.toFixed(3) : '—'],
+    ['Finger switch cost', result.fingerChangePenalty.toFixed(3)],
   ].map(([label, value]) => '<div>' + label + '<b>' + value + '</b></div>').join('')
   const dialog = $<HTMLDialogElement>('report-dialog')
   const { motionPassed, peaks, bounds, angular, angularViolations, invalidCoordinates, collisionFrames, accelerationFrames } = result.viability
@@ -574,11 +603,20 @@ function showReport() {
     ' mm at ' + clock.label(arm.peakTime) + ' · Arm deduction ' + arm.penalty.toFixed(2) + ' pts'
   $('arm-summary').classList.toggle('bad', !arm.reachable)
   const contact = result.contacts.summary
+  const muscles = result.muscles
+  $('muscle-summary').hidden = !muscles
+  if (muscles) {
+    const { peak, rate, count, version, penalty } = muscles
+    $('muscle-summary').textContent = 'MuJoCo ' + version + ' · ' + count + ' muscles per hand at ' + rate +
+      ' Hz · Peak passive tension ' + peak.forceN.toFixed(2) + ' N · ' + peak.side + ' ' + peak.muscle +
+      ' at ' + clock.label(peak.frame / HZ) + ' · Muscle deduction ' + penalty.toFixed(2) + ' pts'
+  }
   $('contact-summary').textContent = result.search.fingerings + ' distinct fingering' +
     (result.search.fingerings === 1 ? '' : 's') + ' tested · Estimated peak force ' +
     contact.forcePeakN.toFixed(2) + ' N · Peak finger moment ' + contact.momentPeakNm.toFixed(3) +
     ' N·m · ' + contact.vulnerable + ' attacks sensitive to a 4 mm shift · Contact deduction ' +
-    contact.penalty.toFixed(2) + ' pts'
+    contact.penalty.toFixed(2) + ' pts · Legato deduction ' + result.legatoPenalty.toFixed(2) + ' pts' +
+    (result.patternPenalty ? ' · Scale pattern deduction ' + result.patternPenalty + ' pts' : '')
   $('check-title').textContent = 'MyoHand · ' + Math.round(100 * result.settings.scale) + '%'
   $('check-status').classList.toggle('bad', !motionPassed)
   $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
@@ -703,5 +741,17 @@ if (embedded) {
   const score = read(bytes, decodeURIComponent(embedded.dataset.title!))
   settings.mode = embedded.dataset.mode as Mode
   settings.lockStaffHands = embedded.dataset.staffLock !== 'false'
-  compute(score, -1, settings)
-} else compute(examples[0], 0, settings)
+  if (embedded.dataset.bars) {
+    const source = scoreBook(score)
+    openBook(source, -1)
+    settings.mode = embedded.dataset.mode as Mode
+    solveSelection(printedRange(source.labels, embedded.dataset.bars))
+  } else compute(score, -1, settings)
+} else if (query.get('piece') === 'clair') {
+  playExample(exercises.length)
+  const bars = query.get('bars')
+  if (bars && book) {
+    try { solveSelection(printedRange(book.labels, bars)) }
+    catch (e) { message((e as Error).message) }
+  }
+} else playExample(0)

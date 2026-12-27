@@ -75,7 +75,7 @@ try {
   assert.ok(await page.locator('#alternative-fingers .changed').count() > 0)
   assert.match(await rows.first().locator('td').nth(6).innerText(), /^([0-9]+%|—)$/)
   assert.equal(await page.locator('#alternative-fingers td').first().innerText(), 'Bar 2 · 1')
-  assert.equal(await page.locator('#alternative-fingers tr').count(), 12)
+  assert.equal(await page.locator('#alternative-fingers tr').count(), 8)
   assert.doesNotMatch(await page.innerText('#alternatives-dialog'), /seconds|Source time|\d+:\d+\./)
   const fingerprint = await page.locator('#alternative-fingers').innerText()
   await page.locator('#search-further').click()

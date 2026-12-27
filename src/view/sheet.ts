@@ -30,7 +30,7 @@ type Evaluation = ReturnType<typeof assess>
 type Trial = { result: Result; grade: Evaluation; choices: FingeringMap }
 
 export function sheetMusic(
-  seek: (t: number) => void,
+  seek: (t: number, adjacent?: boolean) => void,
   apply: (r: Result) => void,
   save: (xml: string) => void,
   notify: (text: string) => void,
@@ -234,16 +234,22 @@ export function sheetMusic(
     }
     for (const [id, els] of heads) for (const el of els) el.classList.toggle('selected', n.id === id)
   }
-  function scrollTo(id: number) {
+  function reveal(id: number, mode: 'selection' | 'replay' | 'seek' = 'selection') {
     const el = marks.get(id)
     if (!el) return
-    const y = el.offsetTop
-    const visible = paper.clientHeight - $('pedal-staff').offsetHeight
-    if (y < paper.scrollTop || y + 20 > paper.scrollTop + visible)
-      paper.scrollTop = y < page.clientHeight / 2 ? Math.max(0, y - 6) : y - visible + 26
-    const x = el.offsetLeft
-    if (x < paper.scrollLeft + 28 || x > paper.scrollLeft + paper.clientWidth - 38)
-      paper.scrollLeft = Math.max(0, x - paper.clientWidth * 0.3)
+    // Both staves share one horizontal system. Playback must never chase
+    // the fingering labels above and below it or undo manual vertical scroll.
+    if (mode === 'selection') {
+      const visible = paper.clientHeight - $('pedal-staff').offsetHeight
+      const top = el.offsetTop - 4, bottom = el.offsetTop + el.offsetHeight + 4
+      if (top < paper.scrollTop) paper.scrollTop = top
+      else if (bottom > paper.scrollTop + visible) paper.scrollTop = bottom - visible
+    }
+    const replay = mode === 'replay'
+    const x = el.getBoundingClientRect().left - paper.getBoundingClientRect().left
+    if (x < 0 || x + el.offsetWidth > paper.clientWidth - (replay ? 36 : 0)) {
+      paper.scrollTo({ left: paper.scrollLeft + x - paper.clientWidth * .3, behavior: replay ? 'smooth' : 'instant' })
+    }
   }
   const barJump = $('jump-to-bar') as HTMLSelectElement
   let starts: number[] = []
@@ -260,14 +266,16 @@ export function sheetMusic(
       bar?.scrollIntoView({ block: 'nearest', inline: 'center' })
     }
   }
-  function select(index: number) {
+  function select(index: number, clicked = false) {
     handOverride = undefined
     if (!job) status = ''
+    const { notes } = initial.score
+    const from = playing.has(notes[selected].id) ? selected : notes.findLastIndex(n => n.start <= t + .001)
     selected = index
-    const n = initial.score.notes[index]
-    seek(n.start)
+    const n = notes[index]
+    seek(n.start, from >= 0 && Math.abs(index - from) === 1)
     update()
-    scrollTo(n.id)
+    if (!clicked) reveal(n.id)
   }
   function revert(id: number) {
     const n = initial.score.notes.find((note) => note.id === id)!
@@ -405,6 +413,7 @@ export function sheetMusic(
             pedalPenalty: initial.pedaling.penalty,
             sharedShortfallMs: 0,
             fidelityError: Infinity,
+            fingerChangePenalty: 0,
             contactPenalty: 0,
             reason: data.error,
           }
@@ -453,7 +462,8 @@ export function sheetMusic(
     const key = /^Numpad[0-5]$/.test(event.code) ? event.code.slice(-1) : event.key.toLowerCase()
     const target = event.target as HTMLElement
     if (target.closest?.('input, textarea, select, [contenteditable], [role="textbox"]')) return false
-    const noteFocus = target === panel || labels.contains(target) || engraving.contains(target)
+    const noteFocus = target === document.body || target === panel || target === $('show-sheet') || target.closest('.note-nav') ||
+      labels.contains(target) || engraving.contains(target)
     if (noteFocus && !event.shiftKey && (key === 'arrowleft' || key === 'arrowright')) {
       const index = selected + (key === 'arrowleft' ? -1 : 1)
       if (initial.score.notes[index]) select(index)
@@ -563,7 +573,7 @@ export function sheetMusic(
         if (index == null) continue
         path.dataset.note = String(id)
         path.onclick = () => {
-          select(index)
+          select(index, true)
           panel.focus({ preventScroll: true })
         }
         const box = path.getBoundingClientRect()
@@ -603,7 +613,7 @@ export function sheetMusic(
         bottom = Math.max(bottom, at + 17)
         positions.set(id, at)
         el.onclick = () => {
-          select(index)
+          select(index, true)
           panel.focus({ preventScroll: true })
         }
         marks.set(id, el)
@@ -619,7 +629,7 @@ export function sheetMusic(
       if (points.length < score.notes.length)
         notify('Some notes have no visible head. Use the note arrows to edit them.')
       update()
-      scrollTo(score.notes[selected].id)
+      reveal(score.notes[selected].id)
     } catch (e) {
       if (token === renderId) {
         host.textContent = 'Could not engrave the score. Use the note arrows to edit fingerings.'
@@ -645,9 +655,9 @@ export function sheetMusic(
       update()
     }
     if (initial && (!engraving.childElementCount || layoutKey !== pinnedLayout())) void render()
-    else if (initial) scrollTo(initial.score.notes[selected].id)
+    else if (initial) reveal(initial.score.notes[selected].id)
   }
-  function sync(time: number) {
+  function sync(time: number, replay = false) {
     t = time
     if (!initial || panel.hidden) return
     if(starts.length) {
@@ -658,11 +668,10 @@ export function sheetMusic(
     const active = initial.score.notes.filter((n) => n.start <= t + 0.001 && n.end > t)
     const next = new Set(active.map((n) => n.id))
     for (const id of playing) if (!next.has(id)) marks.get(id)?.classList.remove('playing')
-    for (const id of next)
-      if (!playing.has(id)) {
-        marks.get(id)?.classList.add('playing')
-        scrollTo(id)
-      }
+    for (const id of next) if (!playing.has(id)) marks.get(id)?.classList.add('playing')
+    // Follow one onset per chord, ignoring notes held over from earlier bars.
+    const lead = active.at(-1)
+    if (lead && !playing.has(lead.id)) reveal(lead.id, replay ? 'replay' : 'seek')
     playing = next
   }
   $('show-sheet').onclick = show

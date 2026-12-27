@@ -67,6 +67,7 @@ export function createScene(container: HTMLElement) {
   }
   const numbers = sides.map(side => Array.from({ length: 5 }, (_, i) => tag('finger ' + side, String(i + 1))))
   let result: Result | undefined, t = 0, w = 0, h = 0
+  let preview = 0
   let showNumbers = true, skeleton = false
   let preset: CameraView = 'Perspective'
   let manual = false
@@ -143,8 +144,25 @@ export function createScene(container: HTMLElement) {
   new ResizeObserver(resize).observe(container)
   resize()
   return {
-    load(data: Result) { result = data; t = 0; fit() },
-    time(time: number) { t = time; draw() },
+    load(data: Result) { cancelAnimationFrame(preview); result = data; t = 0; fit() },
+    time(time: number, adjacent = false) {
+      cancelAnimationFrame(preview)
+      if (!adjacent || time === t) {
+        t = time
+        draw()
+        return
+      }
+      // Traverse the solved motion in either direction. On a second step,
+      // start at the last displayed pose, even midway through the first.
+      const from = t, start = performance.now()
+      function frame(now: number) {
+        const fraction = Math.max(0, (now - start) / 1000)
+        t = fraction >= 1 ? time : from + (time - from) * fraction
+        draw()
+        if (fraction < 1) preview = requestAnimationFrame(frame)
+      }
+      preview = requestAnimationFrame(frame)
+    },
     numbers(value: boolean) { showNumbers = value; draw() },
     skeleton(value: boolean) { skeleton = value; draw() },
     fit,

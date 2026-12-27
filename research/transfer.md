@@ -1,10 +1,10 @@
 # Left-hand crossings in Clair de lune
 
-[Interactive comparison](../examples/clair-de-lune-bars-29-30.score.transfer.html) · [Open the stress peak](../examples/clair-de-lune-bars-29-30.score.simulated.html#t=2.669)
+[Interactive comparison](results/transfer.html) · [Open the descent at the original score tempo](../dist/index.html#piece=clair&bars=29-30&note=19)
 
-The [MusicXML](../examples/clair-de-lune-bars-29-30.musicxml) numbers the measures 1 and 2. The A♭3–F3–D♭3 descent starts at 1.7. The second measure also contains 3–2–3 on G3–E♭3–B♭2. Both involve passing from the middle finger to the index on a lower key, with the middle finger needed again on the third note.
+The [controlled passage](controlled-passage.ts) reads bars 29–30 from the [full MusicXML score](../examples/clair-de-lune-claude-debussy.mxl) at 72 BPM with fixed dynamics and no pedal. The A♭3–F3–D♭3 descent starts at bar 29, count 7. The second measure also contains 3–2–3 on G3–E♭3–B♭2. Both involve passing from the middle finger to the index on a lower key, with the middle finger needed again on the third note.
 
-Each trial changes only the first finger to the thumb. All other 57 assignments stay fixed. Each trial replays the full two measures at 72 BPM with the 106% hand. Both variants of both passages reproduce all 58 attacks and pass the sampled motion checks. The finger on A♭ could affect movement outside the measurement window, so the full-excerpt comparison includes the approach and recovery.
+The comparison pins both 3–2–3 control phrases because the free solver can now avoid those crossings. Each trial changes only the first finger of one phrase to the thumb. All other 57 assignments stay fixed. The recorded trials below used the full two measures at 72 BPM with the 106% hand. Both variants of both passages reproduced all 58 attacks and passed the sampled motion checks. The finger on A♭ could affect movement outside the measurement window, so the full-excerpt comparison includes the approach and recovery.
 
 | Left-hand measurement | A♭–F–D♭ 323 | A♭–F–D♭ 123 | G–E♭–B♭ 323 | G–E♭–B♭ 123 |
 | --- | ---: | ---: | ---: | ---: |
@@ -19,7 +19,7 @@ Each trial changes only the first finger to the thumb. All other 57 assignments 
 
 Local load is 100 times the existing motionLoad function on the left hand alone, from the first onset through the written end of the third note. The two windows are 2.500–3.125 s and 5.625–6.250 s, each 225 samples at 360 Hz. Larger load means greater demand. The whole-excerpt motion score excludes contact deductions to isolate the kinematic effect. Values are rounded after calculation.
 
-The model has no fixed stress charge for this crossing. The planner’s separate finger-order heuristic applies only between single-attack groups. The A♭ coincides with a right-hand chord, so that heuristic contributes zero here. The cost shows up in the simulated movement. Left middle fingertip acceleration peaks at 2.614 s and its rolling transfer peaks at 2.669 s, before F3 sounds at 2.708 s. The early lift of A♭ buys movement time. Peak stretch and rotation are near their ceilings in both trials. The 1–2–3 comparison measures a specific alternative and does not establish a global optimum.
+The motion-only comparison excludes the [legato deduction](../README.md#legato-and-arm-support). The solver now scores the left-hand handoff even though A♭ coincides with a right-hand chord. In the recorded trial, left middle fingertip acceleration peaks at 2.614 s and its rolling transfer peaks at 2.669 s, before F3 sounds at 2.708 s. The early lift of A♭ buys movement time. Peak stretch and rotation are near their ceilings in both trials. The 1–2–3 comparison measures a specific alternative and does not establish a global optimum.
 
 ## How the solver uses motion
 

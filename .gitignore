@@ -30,3 +30,6 @@ Thumbs.db
 __pycache__/
 
 MUJOCO_LOG.TXT
+
+# Local simulation exports
+/output/

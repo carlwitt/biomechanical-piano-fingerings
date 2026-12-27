@@ -7,6 +7,11 @@ export type Source = Note & { id: number; staff?: 1 | 2; handPin?: Side }
 export type Fingering = Source & { side: Side; finger: number; target: Point }
 export type Strike = Note & { side: Side; finger: number }
 export type PedalSpan = { start: number; end: number }
+export interface Pedals {
+  soft?: PedalSpan[]
+  sostenuto?: (PedalSpan & { captured?: number[] })[]
+  pedal?: PedalSpan[]
+}
 export type Pin = { side: Side; finger?: number; overrideStaff?: boolean }
 export type PinMap = Record<number, Pin>
 export type Choice = Pin & { finger: number }
@@ -26,7 +31,7 @@ export interface Notation {
   staffHands: Partial<Record<number, Side>>
   labels: Record<number, string>
 }
-export interface Score {
+export interface Score extends Pedals {
   notation?: Notation
   /** Number of written voices sharing a physical attack, keyed by source note ID. */
   unisons?: Record<number, number>
@@ -37,7 +42,6 @@ export interface Score {
   timeOffset?: number
   keys?: { quarter: number; fifths: number; minor: boolean }[]
   tempos?: { time: number; quarter: number; bpm: number }[]
-  pedal?: PedalSpan[]
   pedalCut?: { start: boolean; end: boolean }
   duplicates?: number
   notes: Source[]
@@ -50,6 +54,7 @@ export interface Settings {
   scale: number
   lockStaffHands?: boolean
   armInertia?: boolean
+  mujoco?: boolean
 }
 export const defaults: Settings = { mode: 'both', scale: 1, lockStaffHands: true }
 export function requiredHand(note: Source, settings: Settings): Side | undefined {

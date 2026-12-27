@@ -107,7 +107,26 @@ main { display: flex; flex-direction: column; flex: 1; min-height: 0; position: 
 .legend { left: calc(var(--inset) + 2px); gap: 20px; font-weight: 510 }
 .legend span { gap: 8px }
 .legend b { width: 9px; height: 9px; background: var(--color); border-radius: 50% }
-.legend .unused { opacity: .45 }
+.legend .unused { display: none }
+.legend .on { color: #ffd699; text-decoration: underline; text-underline-offset: 4px }
+.legend:has(#scale-fingers:not([hidden])) { right: var(--inset); gap: 14px }
+.legend:has(#scale-fingers:not([hidden])) + .hint { display: none }
+#scale-fingers {
+  display: flex; padding: 3px; align-items: center; overflow-x: auto; scrollbar-width: thin;
+  pointer-events: auto; background: #14171de6; border: 1px solid var(--line); border-radius: 8px;
+}
+#scale-fingers > div { display: flex; align-items: center }
+#scale-fingers > div + div { border-left: 1px solid #434953; margin-left: 6px }
+#scale-fingers span { color: var(--sub); margin: 0 7px }
+#scale-fingers button { border-radius: 5px; height: 26px; flex: 0 0 24px; font-variant-numeric: tabular-nums }
+#scale-fingers .crossing { margin-left: 8px }
+#scale-fingers button:hover { background: #333a45 }
+#scale-fingers button[aria-current] { background: var(--color); color: #111317; font-weight: 680 }
+@media (max-width: 990px) {
+  #scale-fingers { flex-direction: column; align-items: stretch; width: min(100%, 400px) }
+  #scale-fingers > div + div { margin-left: 0; border-left: none; border-top: 1px solid var(--line) }
+  #scale-fingers button { flex: 1; min-width: 0; padding: 0 }
+}
 .hint { right: calc(var(--inset) + 2px); color: #939aa9; gap: 8px }
 .hint span { color: #697180 }
 .hint svg { width: 15px }
@@ -224,7 +243,9 @@ tbody tr:hover, tbody tr:focus { background: #ffffff08 }
   #help { width: 25px }
   .tool-group > button, .tool-group [data-menu] { padding: 0 8px }
   .tool-group .icon { width: 30px }
-  .legend { font-size: 11px; gap: 12px }
+  .legend { font-size: 11px; gap: 8px; flex-wrap: wrap; right: var(--inset) }
+  .legend:has(#scale-fingers:not([hidden])) { gap: 5px }
+  .legend > span { white-space: nowrap }
   .play-controls .icon, #mute { width: 25px }
   .play-controls { gap: 2px }
   .transport { gap: 7px; height: 54px; padding: 0 8px }
@@ -253,8 +274,6 @@ tbody tr:hover, tbody tr:focus { background: #ffffff08 }
 #scene.unsupported { display: grid; place-items: center; padding: 48px; text-align: center }
 
 #position { display: block; width: calc(100% - 44px); margin: 0 22px 14px; height: 5px }
-#pedal { color: #777f91; text-transform: uppercase; font-size: 10px; letter-spacing: 1.1px; font-weight: 650 }
-#pedal.on { color: white; text-shadow: 0 0 6px #ffffff66 }
 #report-dialog { width: min(1180px, 94vw) }
 #report td button { font: inherit; color: var(--mint); padding: 0 3px }
 #report td button:hover { text-decoration: underline }

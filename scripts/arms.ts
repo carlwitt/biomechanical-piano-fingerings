@@ -1,16 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { score as excerpt } from '../research/controlled-passage.ts'
 import { assess } from '../src/engine/assessment.ts'
 import { examples } from '../src/engine/examples.ts'
-import { readMusicXML } from '../src/engine/musicxml.ts'
 import { simulate } from '../src/engine/simulate.ts'
 import { defaults } from '../src/engine/types.ts'
 
 // Hold the chosen assignments, anchors and release plan fixed. Both paths
 // have identical arm IK and reach checks. Only the extra smoothing trial differs.
-const excerpt = readMusicXML(
-  readFileSync(new URL('../examples/clair-de-lune-bars-29-30.musicxml', import.meta.url)),
-  'Clair de lune 29–30',
-)
 for (const score of [excerpt, examples[0], examples[1], examples[2]]) {
   const settings = { ...defaults, mode: score === examples[1] ? ('right' as const) : ('both' as const) }
   const baseline = simulate(score, { ...settings, armInertia: false })

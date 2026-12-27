@@ -1,18 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { score } from './controlled-passage.ts'
+export { score }
 import { assess, choicesOf, simulateFingering } from '../src/engine/ergonomics.ts'
-import { readMusicXML } from '../src/engine/musicxml.ts'
 import { poseAt } from '../src/engine/motion.ts'
-import { HZ, simulate, type Result } from '../src/engine/simulate.ts'
+import { HZ, simulate, solve, type Result } from '../src/engine/simulate.ts'
 import { PARTS } from '../src/engine/hand.ts'
 import { STRIDE } from '../src/engine/stress.ts'
-import { defaults } from '../src/engine/types.ts'
+import { defaults, type PinMap } from '../src/engine/types.ts'
 
-const file = 'clair-de-lune-bars-29-30.musicxml'
-export const score = readMusicXML(readFileSync(new URL('../examples/' + file, import.meta.url)), file)
-
-// Hold all other assignments constant and re-run contact simulation.
-export function compareTransfers(measure = 1, before = simulate(score)) {
-  const prior = choicesOf(before)
+function phraseIds(measure: number) {
   const phrase = measure === 1 ? '56,53,49' : '55,51,46'
   const line = score.notes.filter((n) => n.staff === 2)
   const start = line.findIndex(
@@ -22,9 +17,23 @@ export function compareTransfers(measure = 1, before = simulate(score)) {
         .map((n) => n.pitch)
         .join() === phrase,
   )
-  const ids = line.slice(start, start + 3).map((n) => n.id)
-  if (start < 0 || ids.map((id) => prior[id].finger).join() !== '3,2,3')
-    throw Error('Check the source measure.')
+  if (start < 0) throw Error('Check the source measure.')
+  return line.slice(start, start + 3).map((n) => n.id)
+}
+
+// Pin both control phrases; the free solver can now avoid the crossing.
+function referenceTake() {
+  const pins: PinMap = {}
+  for (const measure of [1, 2]) {
+    phraseIds(measure).forEach((id, i) => { pins[id] = { side: 'left', finger: [3, 2, 3][i] } })
+  }
+  return solve(score, defaults, pins)
+}
+
+export function compareTransfers(measure = 1, before = referenceTake()) {
+  const prior = choicesOf(before)
+  const ids = phraseIds(measure)
+  if (ids.map((id) => prior[id].finger).join() !== '3,2,3') throw Error('Expected a 3-2-3 control.')
   const after = simulateFingering(score, defaults, { ...prior, [ids[0]]: { side: 'left', finger: 1 } }, before)
   if (!assess(before).possible || !assess(after).possible) throw Error('Both takes must pass replay.')
   return { before, after, ids }

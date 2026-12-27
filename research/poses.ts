@@ -1,3 +1,4 @@
+import { passageArgs, selectBars } from '../scripts/passage.ts'
 // Stream the exact sampled replay for independent MuJoCo verification.
 import { readFileSync } from 'node:fs'
 import { once } from 'node:events'
@@ -8,9 +9,9 @@ import { simulate, HZ } from '../src/engine/simulate.ts'
 import { poseAt } from '../src/engine/motion.ts'
 import { defaults } from '../src/engine/types.ts'
 
-const path = process.argv[2]
+const { positional: [path], bars } = passageArgs(process.argv.slice(2))
 const read = /\.(musicxml|xml|mxl)$/i.test(path) ? readMusicXML : readMidi
-const score = read(readFileSync(path), path)
+const score = selectBars(read(readFileSync(path), path), bars)
 const fingers = importedFingers(score, defaults)
 const result = Object.keys(fingers).length ? simulateFingering(score, defaults, fingers) : simulate(score)
 const width = 3 + 27 + 5 * 4 * 3

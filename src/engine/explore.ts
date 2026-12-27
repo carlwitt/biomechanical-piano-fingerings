@@ -1,11 +1,12 @@
 import { alternativePlans, type Plan } from './planner.ts'
-import { solve, planningSettings, simulate, type Result } from './simulate.ts'
+import { clipPedals, scoreEnd } from './pedal.ts'
+import { solve, planningSettings, simulate, type Evaluation, type Result } from './simulate.ts'
 import type { PinMap, Score, Settings } from './types.ts'
 
 export type Candidate = { signature: string; baseline: boolean; result: Result }
 
 export function passage(score: Score, start: number, end: number): Score {
-  const duration = Math.max(0, ...score.notes.map(n => n.end), score.pedal?.at(-1)?.end ?? 0)
+  const duration = scoreEnd(score)
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration)
     throw Error('Choose a passage with 0 ≤ start < end, within the piece.')
   // Tick accumulation and tempo integration can differ by a few ulps.
@@ -15,9 +16,6 @@ export function passage(score: Score, start: number, end: number): Score {
     ...n, start: Math.max(n.start, start) - start, end: Math.min(n.end, end) - start,
   }))
   if (!notes.length) throw Error('This passage contains no notes. Choose different bars.')
-  const pedal = score.pedal?.filter(overlaps).map(p => ({
-    start: Math.max(p.start, start) - start, end: Math.min(p.end, end) - start,
-  }))
   const pedalCut = {
     start: !!score.pedal?.some(p => p.start < start - 1e-8 && p.end > start + 1e-8) ||
       (!!score.pedalCut?.start && score.pedal?.[0]?.start === start),
@@ -27,7 +25,7 @@ export function passage(score: Score, start: number, end: number): Score {
   const shared = notes.filter(n => score.unisons?.[n.id])
   const unisons = shared.length ? Object.fromEntries(shared.map(n => [n.id, score.unisons![n.id]])) : undefined
   return { name: score.name + ' · passage ' + start.toFixed(3) + '–' + end.toFixed(3) + ' s',
-    bpm: score.bpm, notes, pedal, pedalCut, unisons, tempos: score.tempos, meter: score.meter,
+    bpm: score.bpm, notes, ...clipPedals(score, start, end), pedalCut, unisons, tempos: score.tempos, meter: score.meter,
     meters: score.meters, barStarts: score.barStarts, barNumbers: score.barNumbers,
     timeOffset: (score.timeOffset ?? 0) + start }
 }
@@ -44,12 +42,12 @@ export function pinsFor(score: Score, pins: PinMap): PinMap {
 }
 
 export function* explore(score: Score, settings: Settings, beamWidth: number, excluded: string[],
-  fixed: PinMap = {}): Generator<Candidate> {
+  fixed: PinMap = {}, context?: Evaluation): Generator<Candidate> {
   const seen = new Set(excluded)
   const selected = pinsFor(score, fixed)
   const pins = Object.keys(selected).length ? selected : undefined
   const proposalSettings = planningSettings(settings)
-  const baseline = solve(score, settings, pins)
+  const baseline = solve(score, settings, pins, context)
   const signature = fingeringSignature(baseline.solution)
   if (!seen.has(signature)) {
     seen.add(signature)
@@ -60,7 +58,7 @@ export function* explore(score: Score, settings: Settings, beamWidth: number, ex
     const signature = fingeringSignature(proposal)
     if (seen.has(signature)) continue
     seen.add(signature)
-    yield { signature, baseline: false, result: simulate(score, settings, proposal) }
+    yield { signature, baseline: false, result: simulate(score, settings, proposal, context) }
     if (++count === 3) break
   }
 }

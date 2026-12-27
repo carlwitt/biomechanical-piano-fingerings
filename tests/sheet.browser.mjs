@@ -2,8 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
+const folder = await mkdtemp(join(tmpdir(), 'keyform-sheet-'))
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -29,14 +31,18 @@ try {
   }
   const snap = (id) => page.screenshot({ path: join(tmpdir(), 'keyform-' + id + '.png') })
   const full = process.argv.includes('--piece')
-  await page.goto(
-    new URL(
-      full ? '../examples/clair-de-lune-claude-debussy.simulated.html' : '../dist/index.html',
-      import.meta.url,
-    ).href,
-  )
-  await page.waitForSelector('#export:enabled', { timeout: 90000 })
-  await page.click('#show-sheet')
+  await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  if (full) {
+    await page.setInputFiles('#upload', 'examples/clair-de-lune-claude-debussy.mid')
+    await page.click('#solve-all')
+  }
+  await page.waitForSelector('#export:enabled', { timeout: process.argv.includes('--piece') ? 600000 : 90000 })
+  if (!full) {
+    await page.click('#pieces')
+    await page.getByText('Étude in D minor', { exact: true }).click()
+    await page.waitForSelector('#export:enabled', { timeout: 90000 })
+  }
+  if (await page.isHidden('#sheet')) await page.click('#show-sheet')
   await label(0).waitFor({ timeout: 60000 })
   const count = await page.locator('#annotations button').count()
   console.log(count, await text('score-readout'), await text('message'))
@@ -248,9 +254,9 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
     // Exercise a freshly generated standalone replay from this build.
     execFileSync(process.execPath, [
-      '--experimental-strip-types', 'scripts/simulate.ts', 'examples/study.musicxml', 'dist/study.simulated.mid',
+      '--experimental-strip-types', 'scripts/simulate.ts', 'examples/study.musicxml', join(folder, 'study.mid'),
     ])
-    await page.goto(new URL('../dist/study.simulated.html', import.meta.url).href)
+    await page.goto(pathToFileURL(join(folder, 'study.html')).href)
     await page.waitForSelector('#export:enabled')
     await page.waitForSelector('#auto-fingers:enabled')
     assert.equal(await page.isVisible('#sheet'), true)
@@ -261,4 +267,5 @@ try {
   console.log('Offline sheet editor passed')
 } finally {
   await browser.close()
+  await rm(folder, { recursive: true, force: true })
 }

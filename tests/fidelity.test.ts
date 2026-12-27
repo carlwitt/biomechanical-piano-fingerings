@@ -51,6 +51,7 @@ test('rank shared holds and per-note RMS fidelity before comfort, even with peda
     contactPenalty: 0,
     sharedShortfallMs: 0,
     fidelityError: 0,
+    fingerChangePenalty: 0,
   }
   const comfortable = { ...base, comfort: 95 }
   assert.ok(compareGrades(base, comfortable) > 0)

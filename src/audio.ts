@@ -1,12 +1,18 @@
 import type { Strike } from './engine/types.ts'
 
+type Tone = Strike & { soft?: number }
+
 // Two slightly detuned strings with separate body and transient envelopes.
 // Schedule in audio time. Changing replay speed leaves pitch untouched.
-export function pianoTone(ctx: BaseAudioContext, out: AudioNode, hit: Strike,
+export function pianoTone(ctx: BaseAudioContext, out: AudioNode, hit: Tone,
   start: number, duration: number, elapsed = 0) {
   const hz = 440 * 2 ** ((hit.pitch - 69) / 12)
   const velocity = hit.velocity / 127
-  const loudness = (.02 + .14 * velocity ** 1.5) * Math.min(1.3, (440 / hz) ** .17)
+  // Una corda reduces string excitation and the bright attack at impact,
+  // without changing the measured key velocity or already sounding notes.
+  const soft = hit.soft ?? 0
+  const loudness = (.02 + .14 * velocity ** 1.5) * Math.min(1.3, (440 / hz) ** .17) * (1 - .24 * soft)
+  const brightness = 1 - .68 * soft
   const damp = 1.32 * (350 / hz) ** .38
   const end = start + Math.max(.02, duration)
   const tail = Math.min(.25, .085 * (440 / hz) ** .52)
@@ -31,10 +37,10 @@ export function pianoTone(ctx: BaseAudioContext, out: AudioNode, hit: Strike,
     sources.push(oscillator)
   }
   sound(hz, .9, damp, -.8, [0, 1, .48, .16, .055, .048, .03])
-  sound(hz, .52, damp * .85, 2.8, [0, 1, .62, .2, .14])
-  if (hz < 4400) sound(hz * 2.0011, .5 * velocity, .28, 1, [0, .8, .36, .44, .15, .12, .17, .05])
-  if (hz < 3000) sound(hz * 3.005, .42 * velocity, .12, .3, [0, 1, .32, .43, .23, .15, .25])
-  sound(Math.min(7200, hz * 7.07 + 400), .18, .012, 0)
+  sound(hz, .52 * (1 - soft), damp * .85, 2.8, [0, 1, .62, .2, .14])
+  if (hz < 4400) sound(hz * 2.0011, .5 * velocity * brightness, .28, 1, [0, .8, .36, .44, .15, .12, .17, .05])
+  if (hz < 3000) sound(hz * 3.005, .42 * velocity * brightness, .12, .3, [0, 1, .32, .43, .23, .15, .25])
+  sound(Math.min(7200, hz * 7.07 + 400), .18 * brightness, .012, 0)
   return sources
 }
 
@@ -48,7 +54,7 @@ export class Player {
   private volume = .7
   private timer?: number
   private rate = 1
-  private notes: Strike[] = []
+  private notes: Tone[] = []
   private playing = false
 
   get active() { return this.playing }
@@ -56,7 +62,7 @@ export class Player {
   get time() {
     return this.position + (this.ctx && this.playing ? Math.max(0, this.ctx.currentTime - this.epoch) * this.rate : 0)
   }
-  load(strikes: Strike[]) {
+  load(strikes: Tone[]) {
     this.pause()
     this.notes = strikes
     this.position = 0

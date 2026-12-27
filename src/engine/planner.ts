@@ -1,5 +1,6 @@
 import { keyFor, ON, strokeTime } from './keyboard.ts'
-import { clearanceTime, transferCost } from './transfer.ts'
+import { fingerChanges, clearanceTime, groupAttacks, legatoCost, spanLimit, transferCost } from './transfer.ts'
+import { scaleRun, scaleStep } from './scale.ts'
 import { neutralX, postureCost, pressTarget, solveDigit } from './reach.ts'
 import { clamp, pitchName, handOnly, requiredHand, sides, sign } from './types.ts'
 import type { Point, Choice, PinMap, Fingering, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
@@ -26,6 +27,8 @@ type State = {
   held: Fingering[]
   added: Fingering[]
   contacts: (Fingering | undefined)[]
+  line: Partial<Record<Side, Fingering[]>>
+  scaleDigits?: number[]
   releases?: { id: number; end: number }[]
   previous?: State
   signature?: string
@@ -55,7 +58,7 @@ function fitHand(placements: Placement[], side: Side, previous: Anchor | undefin
     const b=placements[j]
     const span=Math.abs(keyFor(a.note.pitch)!.x-keyFor(b.note.pitch)!.x)/scale
     const step=Math.abs(a.finger-b.finger)
-    const limit=Math.min(a.finger,b.finger)===1 ? 80+21*step : 24+18*step
+    const limit=spanLimit(a.finger,b.finger)
     preference+=Math.min(70, Math.max(0,span-limit)**2/18)
     if(Math.min(a.finger,b.finger)>1) {
       const bothSharp=keyFor(a.note.pitch)!.black && keyFor(b.note.pitch)!.black
@@ -237,18 +240,11 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
     })
     validatePins(notes, settings, pins)
   }
-  const groups: Source[][] = []
-  for (const n of notes) {
-    if (!keyFor(n.pitch)) continue
-    const group = groups.at(-1)
-    // A real reattack cannot be part of a chord on that same key.
-    if (!group || n.start - group[0].start > .012 ||
-      group.some(m => m.pitch === n.pitch && m.start !== n.start)) groups.push([n])
-    else group.push(n)
-  }
+  const run = scaleRun(notes, settings)
+  const groups = groupAttacks(notes)
   const slots = Array.from({ length: 10 }, (_, i) => i)
     .filter(i => settings.mode === 'both' || (i < 5 ? 'left' : 'right') === settings.mode)
-  let beam: State[] = [{ time: 0, cost: 0, transfer: 0, travel: 0, wrists: {}, held: [], added: [], contacts: [] }]
+  let beam: State[] = [{ time: 0, cost: 0, transfer: 0, travel: 0, wrists: {}, held: [], added: [], contacts: [], line: {} }]
   // Keep more approach paths available where one key must cover more
   // than one voice. The ordinary beam remains the replay reference.
   const shared = unisons ? notes.filter(n => unisons[n.id]) : []
@@ -320,6 +316,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
               !(byStaff && h.side !== requiredHand(batch[i], settings)) &&
               (h.pitch - batch[i].pitch) * (slotFor(h) - s) < 0))) continue
             const wrists = { ...previous.wrists }
+            const line = { ...previous.line }
             // Dropping an attack should cost more than releasing five
             // notes early (up to 30 each) plus moving to the new key.
             let cost = previous.cost + 200 * (incoming.length - count) + releases.reduce((sum, r) => sum + r.penalty, 0)
@@ -344,6 +341,13 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
               wrists[side] = proposal.anchor
               cost += proposal.cost
               travel += proposal.travel
+              const prior = previous.line[side]
+              const chord = proposal.additions
+              if (prior) {
+                if (prior.length === 1 && chord.length === 1) cost += legatoCost(prior[0], chord[0])
+                cost += 2.4 * fingerChanges(prior, chord, settings.scale)
+              }
+              line[side] = chord
               for (const n of proposal.additions) {
                 const from = previous.contacts[slotFor(n)]
                 if (predict && from) transfer += transferCost(from, n, distinct)
@@ -404,10 +408,13 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
             // the complete path without copying an ever-growing string.
             const signature = distinct ? prefix + ';' +
               added.map(n => n.id + ':' + slotFor(n)).join(',') : undefined
+            const scaleDigits = run ? previous.scaleDigits?.slice() ?? [] : undefined
+            if (run && scaleDigits && added.length)
+              cost += 4 * scaleStep(run, previous.added[0], added[0], scaleDigits)
             const contacts = previous.contacts.slice()
             for (const n of added) contacts[slotFor(n)] = n
             next.push({ time, wrists, cost: cost + transfer, transfer, travel, held: [...held, ...added],
-              added, previous, releases, signature, contacts })
+              added, previous, releases, signature, contacts, line, scaleDigits })
           }
           count--
         }

@@ -1,6 +1,6 @@
+import { score } from '../research/controlled-passage.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { readMusicXML, markedXML } from '../src/engine/musicxml.ts'
 import { musicalClock, musicalGrid } from '../src/engine/grid.ts'
 import { defaults } from '../src/engine/types.ts'
@@ -8,21 +8,17 @@ import { passage } from '../src/engine/explore.ts'
 import { importedFingers } from '../src/engine/ergonomics.ts'
 import { plan, alternativePlans } from '../src/engine/planner.ts'
 
-const score = readMusicXML(
-  readFileSync(new URL('../examples/clair-de-lune-bars-29-30.musicxml', import.meta.url)),
-  'score',
-)
 test('measure and count follow the 9/8 score and survive trimming', () => {
   const grid = musicalGrid(score, 7.7)
   assert.deepEqual(
     grid.filter((k) => k.accent).map((k) => k.time),
     [0, 1.25, 2.5, 3.75, 5, 6.25, 7.5],
   )
-  assert.deepEqual(grid[6], { time: 2.5, bar: '1', count: 7, accent: true })
+  assert.deepEqual(grid[6], { time: 2.5, bar: '29', count: 7, accent: true })
   const part = passage(score, 4.75, 5.75)
   assert.deepEqual(
     musicalGrid(part, 1).find((k) => k.time === 0.25),
-    { time: 0.25, bar: '2', count: 4, accent: true },
+    { time: 0.25, bar: '30', count: 4, accent: true },
   )
 })
 test('pickup, meter change and in-bar tempo change retain written bar numbers', () => {

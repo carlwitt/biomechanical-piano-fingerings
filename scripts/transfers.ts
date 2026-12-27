@@ -82,7 +82,7 @@ const data = { passages: [passageData(first), passageData(compareTransfers(2, fi
 console.table(controls)
 const template = readFileSync(new URL('../research/transfer-template.html', import.meta.url), 'utf8')
 writeFileSync(
-  new URL('../examples/clair-de-lune-bars-29-30.score.transfer.html', import.meta.url),
+  new URL('../research/results/transfer.html', import.meta.url),
   template.replace('<!-- DATA -->', JSON.stringify(data)),
 )
 
