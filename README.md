@@ -1,4 +1,4 @@
-# Keyform (hosted build)
+# Guide Fingering (hosted build)
 
 Built output of the `release` branch, served by GitHub Pages from the root of this branch. `index.html` is the complete offline app: the MuJoCo WebAssembly, worker, fonts and third-party notices are inlined, so there are no other assets to host.
 
