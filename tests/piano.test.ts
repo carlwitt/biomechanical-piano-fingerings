@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assess } from '../src/engine/assessment.ts'
+import { collisions, keyBodiesOf } from '../src/engine/collisions.ts'
 import { examples, pedalStudy } from '../src/engine/examples.ts'
 import { capsuleContacts, keyFor, keys, Keyboard, SHARP_FLAT_FRONT, SHARP_FRONT, surfaceHeightAt, travelAt, type ContactRegion } from '../src/engine/keyboard.ts'
 import { ContactAudit } from '../src/engine/contact-audit.ts'
+import { limits, rad, Rig } from '../src/engine/hand.ts'
 import { validate } from '../src/engine/validation.ts'
-import { contactRegion, poseAt } from '../src/engine/motion.ts'
+import { contactRegion, padsOf, poseAt } from '../src/engine/motion.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
-import { defaults, type Fingering } from '../src/engine/types.ts'
+import { defaults, smooth, type Fingering } from '../src/engine/types.ts'
 import { HZ, simulate, solve } from '../src/engine/simulate.ts'
 
 test('every natural and sharp strikes once from pad travel, then releases', () => {
@@ -103,6 +105,72 @@ test('the solver centers G between the sharps throughout the hold on either hand
       for (const pitch of [66, 68]) assert.equal(r.depths[frame * 88 + pitch - 21], 0)
     }
   }
+})
+
+test('left 5-2-1 slides a held C3-G3-C4 to the lip and back between the sharps', () => {
+  const chord = [
+    { pitch: 48, finger: 5, fromLip: 70 },
+    { pitch: 55, finger: 2, fromLip: 110 },
+    { pitch: 60, finger: 1, fromLip: 40 },
+  ]
+  const board = new Keyboard()
+  const rig = new Rig('left', 1.1)
+  // Fitted octave grip at 110% hand size. Keep the joint angles fixed and
+  // move only the wrist, so the pads, nails and idle fingers travel together.
+  const angles = [
+    -17.4, 5.6, 8.7, // wrist
+    31.3, 13.5, .8, -20.2, // thumb
+    25.8, 14.9, 0, 31.3, // index
+    2, 10, 9, 1, // middle
+    0, 14, 16, 5, // ring
+    0, -14.9, 0, 24.6, // little
+    -10.1, // arm heading
+  ]
+  const q = Float64Array.of(-147.5, 0, 0, ...angles.map(a => a * rad))
+  limits.forEach(([lo, hi], i) => assert.ok(q[i + 3] >= lo && q[i + 3] <= hi))
+
+  const g = keyFor(55)!, thumbKey = keyFor(60)!
+  for (let frame = 0; frame <= 1.5 * HZ; frame++) {
+    const t = frame / HZ
+    const phase = Math.min(t, 1.5 - t)
+    const lift = 12 * (1 - smooth(phase / .15))
+    const slide = 40 * smooth((phase - .25) / .5)
+    // The fitted wrist is at y=56.2, z=59.1 before key travel. Follow the
+    // slope of the depressed naturals as the hand moves towards the player.
+    q[1] = 56.2 + lift - .96 * travelAt(thumbKey, slide - 40)
+    q[2] = 59.1 + slide
+    const pose = rig.pose(q)
+    const pads = padsOf(pose)
+    board.step(pads, t, 1 / HZ, keyBodiesOf(pose))
+    collisions([pose], board.depths, (a, b, mm) => assert.fail(`Overlap ${a}/${b}: ${mm} mm at ${t}s`))
+    for (const [i, depth] of board.depths.entries()) {
+      if (depth && !chord.some(n => n.pitch === i + 21)) assert.fail(`Unplayed key ${i + 21} moved at ${t}s`)
+    }
+    if (phase < .15) continue
+    const index = pads[1].point
+    assert.ok(index.z < SHARP_FLAT_FRONT && index.x > g.tailLeft && index.x < g.tailRight, `Index left the G3 gap at ${t}s`)
+    for (const { pitch, finger, fromLip } of chord) {
+      const i = pitch - 21
+      if (phase === .25 || t === .75) {
+        const expected = fromLip - (t === .75 ? 40 : 0)
+        const distance = keyFor(pitch)!.front - pads[finger - 1].point.z
+        const tolerance = expected === 0 ? .1 : 1
+        assert.ok(Math.abs(distance - expected) < tolerance, `Finger ${finger} was ${distance} mm from the lip at ${t}s`)
+      }
+      assert.ok(board.requests[i] >= .9 && board.depths[i] >= .9, `Lost pressure on ${pitch} at ${t}s`)
+      assert.equal(board.owners[i]?.finger, finger)
+      assert.equal(board.owners[i]?.region, finger === 1 ? 'thumb edge' : 'pad')
+    }
+  }
+  assert.equal(board.strikes.length, chord.length)
+  for (const { pitch, finger } of chord) {
+    const hit = board.strikes.find(h => h.pitch === pitch)
+    assert.ok(hit && hit.side === 'left', `Missing left-hand strike on ${pitch}`)
+    assert.equal(hit.finger, finger)
+    assert.ok(hit.start > 0 && hit.start < .25 && hit.end > 1.25)
+    assert.ok(Math.abs(board.contacts.get(hit)!.driftMm - 40) < .1, `Expected a 40 mm slide on ${pitch}`)
+  }
+  assert.ok(board.depths.every(depth => depth === 0))
 })
 
 test('a tight chromatic chord can use the gap or the front while honoring pins', () => {
