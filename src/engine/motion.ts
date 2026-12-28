@@ -16,6 +16,7 @@ export interface Gesture {
   key: Key
   release: number
   deep?: boolean
+  position?: 'front' | 'over'
   contactZ?: number
   holdDepth?: number
 }
@@ -30,6 +31,7 @@ export interface HandMotion {
   controls: Float64Array[]
   frames?: Float64Array
   firstFrame?: number
+  coordinated?: boolean
   spread?: boolean
   clearance?: { start: number; end: number; limit: number }
 }
@@ -178,6 +180,61 @@ export function motionFor(
   return { side, scale, anchors, tracks, controls: [] }
 }
 
+// When one hand repeats a natural and the other plays across it, give
+// the repeating finger the front and let the other hand reach over it.
+// Only adjust a fresh trial. Keep the plan and all finger assignments intact.
+export function separateRepeatedKey(motions: HandMotion[], withinScore = false) {
+  if (motions.length !== 2) return false
+  // In a full reference replay, find the sustained repetition even if
+  // the same hand plays unrelated material before and after it.
+  let repeated: Gesture[] = []
+  let front = motions[0]
+  for (const m of motions) {
+    const line = m.tracks.flat().sort((a, b) => a.contact - b.contact)
+    for (let i = 0; i < line.length;) {
+      const key = line[i].key
+      let j = i + 1
+      while (j < line.length && line[j].key === key && line[j].contact - line[j - 1].lift < .25) j++
+      const count = j - i
+      if (!key.black && count > repeated.length && (count === line.length || (withinScore && count >= 6))) {
+        front = m
+        repeated = line.slice(i, j)
+      }
+      i = j
+    }
+  }
+  if (repeated.length < 3) return false
+  const first = repeated[0], start = first.note.start - .2, stop = repeated.at(-1)!.note.end + .01
+  const back = motions.find(m => m !== front)!
+  const over = back.tracks.flat().filter(g => g.note.start >= start && g.note.start <= stop)
+  if (!over.some(g => g.key.x <= first.key.x) || !over.some(g => g.key.x >= first.key.x)) return false
+  for (const m of motions) {
+    const near = m === front
+    m.anchors = m.anchors.map(a => a.time < start || a.time > stop ? a : ({
+      ...a,
+      x: a.x + sign(m.side) * (near ? 25 : 15) * m.scale,
+      z: a.z + (near ? 50 : -60) * m.scale,
+    }))
+    m.clearance = { start: start - .15, end: stop + .15, limit: .25 }
+  }
+  for (const g of repeated) {
+    g.position = 'front'
+    g.contactZ = -8
+  }
+  for (const g of over) {
+    g.position = 'over'
+    if (g.key.black) continue
+    // Leave room to approach the first exchange from the preceding phrase.
+    if (g.key === first.key) g.contactZ = start > 0 && g.note.start < first.note.start ? -35 : -45
+    else if (g.note.finger === 1) g.contactZ = -39
+    else {
+      g.deep = true
+      g.contactZ = -115
+    }
+  }
+  return true
+}
+
 // The reach estimate can place a natural behind the bevel. Compare that
 // position with a front strike instead of forcing either one on the IK.
 export function gapTargets(motions: HandMotion[], deep: boolean) {
@@ -195,12 +252,14 @@ export function gapTargets(motions: HandMotion[], deep: boolean) {
 // the key's return interval and never ask one finger for simultaneous contacts.
 // IK and measured replay decide whether the longer holds are viable together.
 export function restoreHolds(motions: HandMotion[], notes: Source[]) {
+  // Separated fingers can stay in contact longer before the key resets.
+  const clearance = (g: Gesture) => g.position ? .002 : .008
   const gestures = motions.flatMap(m => m.tracks.flat())
   const ends = new Map(notes.map(n => [n.id, n.end]))
   const nextKey = new Map<number, number>()
   const latest = new Map<number, number>()
   for (const g of gestures.sort((a, b) => b.note.start - a.note.start)) {
-    latest.set(g.note.id, (nextKey.get(g.note.pitch) ?? Infinity) - .008)
+    latest.set(g.note.id, (nextKey.get(g.note.pitch) ?? Infinity) - clearance(g))
     nextKey.set(g.note.pitch, g.contact)
   }
   let changed = false
@@ -209,7 +268,7 @@ export function restoreHolds(motions: HandMotion[], notes: Source[]) {
       const end = ends.get(g.note.id)
       if (end === undefined || g.lift < g.note.start + MIN_HOLD) continue
       const lift = Math.min(end + OFF * .04, latest.get(g.note.id)!,
-        (track[i + 1]?.contact ?? Infinity) - .008)
+        (track[i + 1]?.contact ?? Infinity) - clearance(g))
       if (lift <= g.lift + 1 / HZ) continue
       g.lift = lift
       g.release = clamp((lift - g.note.start - .4 * g.stroke) / 1.1, .018, .04)
@@ -243,6 +302,8 @@ function seed(m: HandMotion, t: number) {
 
 export function priorAt(m: HandMotion, t: number) {
   const q = seed(m, t)
+  const anchor = m.anchors[Math.max(0,upperBound(m.anchors,t+.08,a=>a.time)-1)] as Anchor & {height?:number}
+  if(anchor.height)q[1]=anchor.height*m.scale
   const a = closest(m.tracks[0], t),
     b = closest(m.tracks[4], t)
   if (a && b) {

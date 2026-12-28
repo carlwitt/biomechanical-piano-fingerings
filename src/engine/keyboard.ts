@@ -11,6 +11,8 @@ const flankX = Math.cos(SHARP_LEAN), flankY = Math.sin(SHARP_LEAN)
 export const SHARP_WIDTH = 11.5
 export const SHARP_FRONT = -55
 export const SHARP_FLAT_FRONT = SHARP_FRONT - 10
+// Placement allowance at the player-facing lip, in millimetres.
+export const FRONT_MARGIN = 6
 const SHARP_TOP = 12
 export const PIVOT = -245
 export const ON = .68
@@ -206,7 +208,7 @@ export class Keyboard {
   owners: (Pad | undefined)[] = new Array(88)
   strikes: Strike[] = []
   // Location and interpolated stroke duration of the winning contact at ON.
-  contacts = new Map<Strike, { x: number; z: number; stroke: number; driftMm: number }>()
+  contacts = new Map<Strike, { x: number; z: number; stroke: number; driftMm: number; frontMarginMm: number }>()
   readonly requests = new Float32Array(88)
   // Retain subthreshold compression only for interpolating the next sensor
   // crossing. Otherwise the first moving sample exaggerates the stroke speed.
@@ -264,7 +266,7 @@ export class Keyboard {
         const start = Math.max(0, onset)
         const hit = { pitch: i + 21, start, end: start, side, finger, velocity }
         const { x, z } = this.owners[i]!.point
-        this.contacts.set(hit, { x, z, stroke, driftMm: 0 })
+        this.contacts.set(hit, { x, z, stroke, driftMm: 0, frontMarginMm: keys[i].front - z })
         this.strikes.push(hit)
         this.active[i] = hit
       }
@@ -274,6 +276,7 @@ export class Keyboard {
         if (owner.side === hit.side && owner.finger === hit.finger) {
           const c = this.contacts.get(hit)!
           c.driftMm = Math.max(c.driftMm, Math.hypot(owner.point.x - c.x, owner.point.z - c.z))
+          c.frontMarginMm = Math.min(c.frontMarginMm, keys[i].front - owner.point.z)
         }
       }
       if (hit && next <= OFF && old > OFF) {

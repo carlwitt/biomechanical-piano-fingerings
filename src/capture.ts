@@ -1,4 +1,5 @@
 import style from './style.css?inline'
+import brand from './brand.svg?inline'
 import { pianoTone } from './audio.ts'
 import loadMujoco from '@mujoco/mujoco'
 import handXML from './engine/myohand-muscles.xml?raw'
@@ -35,7 +36,7 @@ export async function prepare(score: Score, mode: Mode, stress = false, lockStaf
   document.head.append(sheet)
   document.body.innerHTML = `
     <header>
-      <div class="brand">Keyform</div><div class="divider"></div>
+      <div class="brand"><img src="${brand}" alt="" aria-hidden="true">Guide Fingering</div><div class="divider"></div>
       <span id="title"></span>
       <div class="clock"><span id="now"></span></div>
     </header>

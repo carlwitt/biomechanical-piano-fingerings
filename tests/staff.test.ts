@@ -5,7 +5,6 @@ import { readMusicXML, markedXML } from '../src/engine/musicxml.ts'
 import { musicalClock, musicalGrid } from '../src/engine/grid.ts'
 import { defaults } from '../src/engine/types.ts'
 import { passage } from '../src/engine/explore.ts'
-import { importedFingers } from '../src/engine/ergonomics.ts'
 import { plan, alternativePlans } from '../src/engine/planner.ts'
 
 test('measure and count follow the 9/8 score and survive trimming', () => {
@@ -88,7 +87,6 @@ test('a hand pin overrides just one staff assignment while the finger stays free
     'roundtrip',
   )
   assert.deepEqual(saved.notation!.pins, pins)
-  assert.deepEqual(importedFingers(saved, defaults), pins)
   assert.equal(saved.notation!.fingers[id].finger, 2)
   const lower = score.notes.filter((n) => n.staff === 1).slice(0, 2)
   const pair = plan(

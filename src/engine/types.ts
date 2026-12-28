@@ -21,6 +21,9 @@ export function handOnly(p?: Pin) {
 export function fitsPin(choice: Choice | undefined, pin: Pin) {
   return choice?.side === pin.side && (pin.finger === undefined || choice.finger === pin.finger)
 }
+export function fingeringConflict(a?: Pin | null, b?: Pin) {
+  return a?.finger != null && b?.finger != null && (a.side !== b.side || a.finger !== b.finger)
+}
 export type FingeringMap = Record<number, Choice>
 export interface Notation {
   xml: string
@@ -49,6 +52,11 @@ export interface Score extends Pedals {
   name: string
 }
 export const solveLimits = { seconds: 600, notes: 10000 }
+// Ties and shared voices can have several printed notes for one attack.
+export function completeFingering(score: Score) {
+  const fingers = score.notation?.fingers
+  return fingers && score.notes.length && score.notes.every(n => fingers[n.id]?.finger) ? fingers : undefined
+}
 export interface Settings {
   mode: Mode
   scale: number

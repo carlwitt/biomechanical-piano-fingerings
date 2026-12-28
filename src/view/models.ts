@@ -5,7 +5,7 @@ import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/Buff
 import { keys, LENGTH, PIVOT, SHARP_FRONT, sharpProfile, SHARP_LEAN, SHARP_WIDTH, WIDTH } from '../engine/keyboard.ts'
 import type { Key } from '../engine/keyboard.ts'
 import { lengths } from '../engine/hand.ts'
-import { bodiesFor, palmLines, radius, nailRatio, shaftRatio } from '../engine/collisions.ts'
+import { armRadius, bodiesFor, palmLines, radius, nailRatio, shaftRatio } from '../engine/collisions.ts'
 import type { HandPose } from '../engine/motion.ts'
 import type { Point, Side } from '../engine/types.ts'
 import { pitchName } from '../engine/types.ts'
@@ -333,8 +333,8 @@ export function buildBody(scene: T.Scene) {
       elbow = mesh(scene, sphere, tint)
     const clavicle = link(steel, 10, 10),
       upper = link(slate, 44, 33),
-      lower = link(graphite, 32, 18)
-    const cuff = link(tint, 20, 19)
+      lower = link(graphite, armRadius.forearm, armRadius.wrist)
+    const cuff = link(tint, armRadius.cuff, 19)
     return (pose: ReturnType<typeof bodyAt>, skeleton: boolean, full: boolean) => {
       const arm = pose.arms[side]
       shoulder.visible = elbow.visible = !!arm
@@ -348,7 +348,7 @@ export function buildBody(scene: T.Scene) {
       lower(b, c, arm ? (skeleton ? 0.26 : 1) : 0)
       cuff(c.clone().lerp(b, 0.085), c.clone().lerp(b, 0.038), arm && !skeleton ? 1 : 0)
       ball(shoulder, a, skeleton ? 15 : 49)
-      ball(elbow, b, skeleton ? 11 : 34)
+      ball(elbow, b, skeleton ? 11 : armRadius.elbow)
     }
   })
   return (body: Body, t: number, skeleton: boolean, full: boolean) => {

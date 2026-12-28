@@ -40,7 +40,8 @@ async function run() {
   const reference = assess(automatic)
   console.log(evaluation.possible ? 'Possible · ergonomics ' + evaluation.comfort + '/100' :
     'Impossible in model · ' + evaluation.reason)
-  console.log(reference.possible ? 'Automatic fingering ' + reference.comfort + '/100' : 'Automatic fingering failed')
+  if (result.search.reference) console.log('Using the complete MusicXML reference fingering')
+  else console.log(reference.possible ? 'Automatic fingering ' + reference.comfort + '/100' : 'Automatic fingering failed')
   const { quality, measures, viability } = result
   const report = dest.replace(/\.midi?$/i, '.checks.json')
   const peaks = Object.fromEntries(Object.entries(viability.peaks).map(([name, p]) =>
@@ -50,7 +51,7 @@ async function run() {
   await mkdir(dirname(dest), { recursive: true })
   await writeFile(report, JSON.stringify({
     piece: score.name, bars, settings: result.settings, samplesPerSecond: HZ,
-    evaluation, automatic: reference, search: result.search,
+    evaluation, automatic: result.search.reference ? undefined : reference, search: result.search,
     muscles: result.muscles, patternPenalty: result.patternPenalty, legatoPenalty: result.legatoPenalty,
     contact: { action, ...result.contacts.summary },
     unisons: score.unisons ?? {},

@@ -78,7 +78,7 @@ type Attack = {
   staff?: 1 | 2
   staffHand?: Side
   choice?: Choice
-  suggested?: boolean
+  pinned?: boolean
   pinHand?: Side
   grace: boolean
 }
@@ -303,7 +303,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
             : (n.staffHand ?? (pitch < 60 ? 'left' : 'right'))
           n.choice = { side, finger: digit }
           if (hint?.[2] === ' override') n.choice.overrideStaff = true
-          n.suggested = hint?.[2] === ' suggested' || !!n.pinHand
+          n.pinned = !!hint && (!hint[2] || hint[2] === ' override')
         }
         indices.set(item, n)
         if (indices.size > 40000) throw Error('Choose a shorter MusicXML excerpt.')
@@ -337,9 +337,9 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
       if (first.staff !== n.staff) first.staff = undefined
       if (first.staffHand !== n.staffHand) first.staffHand = undefined
       first.pinHand ??= n.pinHand
-      if (n.choice && (!first.choice || (first.suggested && !n.suggested))) {
+      if (n.choice && (!first.choice || (!first.pinned && n.pinned))) {
         first.choice = n.choice
-        first.suggested = n.suggested
+        first.pinned = n.pinned
       }
       shared.set(n, first)
     } else {
@@ -368,7 +368,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
     if (n.pinHand) pins[i] = { side: n.pinHand }
     if (n.choice) {
       fingers[i] = n.choice
-      if (!n.suggested) pins[i] = n.choice
+      if (n.pinned) pins[i] = n.choice
     }
   })
   const unisons: Record<number, number> = {}

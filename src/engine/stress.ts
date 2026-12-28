@@ -1,5 +1,5 @@
 import { lengths, limits, neutral, neutralYaw, Rig, yawLimit } from './hand.ts'
-import { collisions, palmPoint, PALM, PARTS, WRIST } from './collisions.ts'
+import { collisions, palmPoint, PALM, PARTS, WRIST, type Forearms } from './collisions.ts'
 import type { HandPose } from './motion.ts'
 import { directionalSquared, TransferLoad } from './transfer.ts'
 import { clamp, distance } from './types.ts'
@@ -19,7 +19,7 @@ export interface Measures {
   angle: Int16Array
   rotation: Uint8Array
   collision: Uint16Array
-  // Deepest contact for each part. -1 is clear, -21 to -108 are keys.
+  // Deepest contact for each part. -1 is clear, -2/-3 are forearms, -21 to -108 are keys.
   partner: Int8Array
   overlaps: Overlap[]
   travel: number
@@ -82,7 +82,7 @@ export class StressRecorder {
 
   // Include one actual pose before and after the replay for centered
   // second differences even at the boundary. All positions are in mm.
-  sample(frame: number, poses: HandPose[], depths: Float32Array) {
+  sample(frame: number, poses: HandPose[], depths: Float32Array, arms?: Forearms) {
     const base = frame * STRIDE
     const now = this.history[(frame + 3) % 3]
     const prev = this.history[(frame + 2) % 3]
@@ -175,7 +175,7 @@ export class StressRecorder {
         first = a
         second = b
       }
-    })
+    }, arms)
     if (!maximum) return
     const event = overlaps.at(-1)
     const peak = { peak: frame, a: first, b: second, mm: maximum }

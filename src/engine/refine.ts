@@ -1,11 +1,12 @@
-import { fingertipBodies, keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
+import { fingertipBodies, forearmContacts, keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, padRadius } from './hand.ts'
 import { ON, surfaceAt, surfaceHeightAt, type Key } from './keyboard.ts'
-import { HZ, closest, poseAt, type HandMotion } from './motion.ts'
+import { HZ, RATE, closest, targetAt, poseAt, type HandMotion } from './motion.ts'
+import { bodyAt, upperBody } from './upper-body.ts'
 import { palmCenter } from './stress.ts'
 import { constrain, Projector } from './trajectory.ts'
-import { smooth } from './types.ts'
+import { smooth, clamp } from './types.ts'
 import { chordClearance } from './clearance.ts'
 
 // Engineering limits in m/s². Applied to the kinematics before the
@@ -79,6 +80,41 @@ class Path extends Projector {
     this.locate(i)
     return true
   }
+  support(t:number) {
+    const {motion:m,rig,q}=this
+    let changed=false
+    for(let i=0;i<5;i++){
+      const g=closest(m.tracks[i],t)
+      if(!g||t<g.contact-.003||t>g.lift+.003) continue
+      const {key}=g,p=rig.points[i][3],joint=rig.points[i][2]
+      const x=g.deep ? (key.tailLeft+key.tailRight)/2 : key.x
+      const margin = g.deep ? .28 : key.black ? 3 : 4
+      const dx=clamp(p.x,x-margin,x+margin)-p.x
+      const dz=clamp(p.z, key.black||g.deep?-142:-47,key.black?-69:g.deep?-64:-3)-p.z
+      const goal=targetAt(g,t,p.z).y
+      const dy=goal-p.y
+      const curl=i ? Math.max(0,p.z-joint.z-.2) : 0
+      const side=g.deep ? clamp(joint.x,key.tailLeft+4.5,key.tailRight-4.5)-joint.x:0
+      if(Math.abs(dx)+Math.abs(dz)+Math.abs(side)+curl<.01 && dy>=-.09 && dy<=.23)continue
+      this.aim(i,p,dx,dy,dz,.65)
+      if(Math.abs(side)>.01){
+        this.force.fill(0)
+        this.direction(this.bodies[3*i+2],0,1,0,0,false)
+        this.freeDirections()
+        this.apply(.48*side/(.01+this.norm()))
+      }
+      if(curl) {
+        this.force.fill(0)
+        this.direction(this.bodies[3*i+2],1,0,0,-1,true)
+        this.direction(this.bodies[3*i+2],0,0,0,1,true)
+        this.freeDirections()
+        this.apply(.55*curl/(.01+this.norm()))
+      }
+      constrain(q,m.scale)
+      changed=true
+    }
+    return changed
+  }
   raise(body: Capsule, u: number, delta: number) {
     this.force.fill(0)
     this.direction(body, u, 0, 1, 0, true)
@@ -100,6 +136,17 @@ export function refine(motions: HandMotion[], frames: number) {
     depths = new Float32Array(88)
   const native = paths.flatMap((p) => p.rig.native)
   const keyBodies = fingertipBodies(bodies, native)
+  // Follow each projected wrist while keeping the slower elbow path from
+  // the arm fit. The replay refits both arms to the corrected trajectory.
+  const fit = paths.length === 2 ? upperBody(motions, (frames - 1) / HZ) : undefined
+  const elbows = fit && Array.from({ length: fit.spine.length / 3 }, (_, i) => {
+    const { arms } = bodyAt(fit, i / RATE)
+    return { left: arms.left!.elbow, right: arms.right!.elbow }
+  })
+  const arms = elbows && {
+    left: { wrist: paths[0].rig.wrist, elbow: elbows[0].left.clone() },
+    right: { wrist: paths[1].rig.wrist, elbow: elbows[0].right.clone() },
+  }
   const owner = (a: Capsule) => (a.id < PARTS ? paths[0] : paths[paths.length - 1])
   const left = motions.find(m => m.side === 'left')?.clearance
   const right = motions.find(m => m.side === 'right')?.clearance
@@ -134,9 +181,33 @@ export function refine(motions: HandMotion[], frames: number) {
     if (A !== B) B.apply(step)
     dirty = true
   }
+  function separateArm(body: Capsule, v: Pair, d: number, depth: number) {
+    const hand = owner(body), arm = paths[body.id < PARTS ? 1 : 0]
+    const x = d ? v.x / d : 0, y = d ? v.y / d : 1, z = d ? v.z / d : 0
+    hand.force.fill(0)
+    hand.direction(body, v.s, x, y, z, false)
+    hand.freeDirections()
+    arm.force.fill(0)
+    arm.force[0] = -x * (1 - v.t)
+    arm.force[1] = -y * (1 - v.t)
+    arm.force[2] = -z * (1 - v.t)
+    // Several neighbouring links can press on the same wrist in one pass.
+    const step = (.5 * depth + .1) / (hand.norm() + arm.norm() + .002)
+    hand.apply(step)
+    arm.apply(step)
+    dirty = true
+  }
   const touched = new Set<Capsule>()
+  let correct=false,now=0
   function clear(body: Capsule, _key: Key, u: number, mm: number) {
     if (touched.has(body)) return
+    if(correct){
+      const f=Math.floor((body.id%PARTS)/3)
+      if(f<5){
+        const g=closest(owner(body).motion.tracks[f],now)
+        if(g && now>g.contact-.003 && now<g.lift+.003 && g.key!==_key)return
+      }
+    }
     touched.add(body)
     owner(body).raise(body, u, mm + 0.22)
     dirty = true
@@ -144,6 +215,7 @@ export function refine(motions: HandMotion[], frames: number) {
   function project(i: number) {
     dirty = false
     const t = (i - buffer) / HZ
+    now=t
     const limits = [limit(t, left), limit(t, right)] as const
     const clearance = limits.some(Number.isFinite)
     // A neighbouring key can yield under the side of a finger. Leave a
@@ -157,7 +229,7 @@ export function refine(motions: HandMotion[], frames: number) {
       for (let j = 0; j < 5; j++) {
         const g = closest(path.motion.tracks[j], t)
         if (clearance) {
-          if (g && t >= g.contact - .006 && t <= g.lift + g.release) depths[g.key.pitch - 21] = 1
+          if (g && t >= g.contact - .006 && t <= g.lift + (path.motion.coordinated?.006:g.release)) depths[g.key.pitch - 21] = 1
           continue
         }
         const p = path.rig.points[j][3]
@@ -170,8 +242,18 @@ export function refine(motions: HandMotion[], frames: number) {
         depths[id] = 1
       }
     }
+    if(correct)for(const path of paths){
+      if(path.support(t))dirty=true
+    }
     nearPairs(bodies, 0, separate)
     nativePairs(native, separate)
+    if (arms && elbows) {
+      const f = clamp(t * RATE, 0, elbows.length - 1)
+      const a = elbows[Math.floor(f)], b = elbows[Math.ceil(f)]
+      arms.left.elbow.lerpVectors(a.left, b.left, f % 1)
+      arms.right.elbow.lerpVectors(a.right, b.right, f % 1)
+      forearmContacts(keyBodies, arms, 1, separateArm)
+    }
     keyPenetrations(keyBodies, depths, clear, clearance ? limits : undefined)
     if (dirty)
       for (const path of paths) {
@@ -185,6 +267,8 @@ export function refine(motions: HandMotion[], frames: number) {
   const active = new Uint8Array(n).fill(1)
   const previous = paths.map(() => new Float64Array(DOF))
   for (let pass = 0; pass < 600; pass++) {
+    correct=!!motions[0].coordinated&&pass<60
+    if(pass===60&&motions[0].coordinated)active.fill(2)
     let count = 0
     for (let k = 1; k < n - 1; k++) {
       const i = pass % 2 ? n - k - 1 : k
@@ -194,7 +278,7 @@ export function refine(motions: HandMotion[], frames: number) {
       let changed = false
       for (const path of paths) if (path.fair(i)) changed = true
       if ((check || changed) && pass < 380) {
-        const spread = pass > 4 && pass % 5 === 0
+        const spread = !correct && pass > 4 && pass % 5 === 0
         if (spread)
           for (let h = 0; h < paths.length; h++)
             previous[h].set(paths[h].frames.subarray(i * DOF, i * DOF + DOF))

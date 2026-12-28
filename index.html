@@ -4,21 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111317">
-  <title>Keyform · Piano fingering simulator</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2352e4cd'/%3E%3Cpath d='M9 10v12m7-16v20m7-16v12' stroke='%23111317' stroke-width='4'/%3E%3C/svg%3E">
+  <title>Guide Fingering · Piano fingering simulator</title>
+  <link rel="icon" type="image/svg+xml" href="./src/brand.svg?inline">
 </head>
 <body>
   <header>
     <div class="brand">
-      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-        <g fill="currentColor" transform="translate(6 0) skewX(-12)">
-          <rect x="0" y="7" width="4.3" height="19" rx="1.25"/>
-          <rect x="6.4" y="2" width="4.3" height="24" rx="1.25"/>
-          <rect x="12.8" y="6" width="4.3" height="24" rx="1.25"/>
-          <rect x="19.2" y="6" width="4.3" height="18" rx="1.25"/>
-        </g>
-      </svg>
-      <span>Keyform</span>
+      <img src="./src/brand.svg?inline" alt="" aria-hidden="true">
+      <span>Guide Fingering</span>
     </div>
     <span class="divider"></span>
     <div class="picker">
@@ -31,7 +24,8 @@
       </div>
     </div>
     <div class="header-end">
-      <button class="icon" id="help" title="How to use Keyform" aria-label="Help"><i data-icon="CircleHelp"></i></button>
+      <button class="icon" id="help" title="How to use Guide Fingering" aria-label="Help"><i data-icon="CircleHelp"></i></button>
+      <a class="icon" href="https://github.com/carlwitt/biomechanical-piano-fingerings" target="_blank" rel="noopener noreferrer" title="View repository on GitHub" aria-label="GitHub repository"><i data-icon="Github"></i></a>
       <button data-import class="button" aria-label="Import MIDI or MusicXML" title="Import MIDI, MusicXML or MXL"><i data-icon="Upload"></i><span>Import</span></button>
       <div class="picker">
         <button id="export" data-menu="export-menu" class="button primary" disabled aria-label="Export" aria-expanded="false"><i data-icon="Download"></i><span>Export</span><i data-icon="ChevronDown"></i></button>
@@ -50,8 +44,9 @@
   </header>
   <main>
       <div id="loading" aria-label="Solving fingering" aria-busy="false" hidden>
-        <div class="solve-heading"><span class="spinner" aria-hidden="true"></span>Solving fingering…<button id="cancel-solve">Cancel</button></div>
-        <ol id="solve-log" role="log" aria-label="Solver progress" aria-live="polite" aria-relevant="additions"></ol>
+        <div class="solve-heading"><span class="spinner" aria-hidden="true"></span><span id="solve-title">Solving fingering…</span><span id="solve-size"></span><button id="cancel-solve">Cancel</button></div>
+        <ol id="solve-stages" aria-label="Solver stages"></ol>
+        <p id="solve-status" class="visually-hidden" role="status"></p>
       </div>
     <section id="score-browser" aria-label="Select a passage" tabindex="-1" hidden>
       <div class="browse-top">
@@ -84,7 +79,13 @@
     <section id="stage" aria-label="3D simulation">
       <div id="scene"></div>
       <div class="tools">
-        <div class="tool-group">
+        <div class="tool-group" id="fingering-tools">
+          <label for="playback-fingering"><i data-icon="Piano"></i><span>Fingering</span></label>
+          <select id="playback-fingering" aria-label="Playback fingering" disabled></select>
+          <span id="playback-status" role="status"></span>
+          <button id="cancel-preview" class="icon" aria-label="Cancel fingering simulation" title="Cancel fingering simulation" hidden><i data-icon="X"></i></button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Display options">
           <div class="picker">
             <button data-menu="camera-menu" aria-label="Camera view" aria-expanded="false">
               <i data-icon="Box"></i><span id="view">Perspective</span><i data-icon="ChevronDown"></i>
@@ -93,8 +94,7 @@
           </div>
           <span class="divider"></span>
           <button class="icon" id="fit" title="Reset camera (R)" aria-label="Reset camera"><i data-icon="Scan"></i></button>
-        </div>
-        <div class="tool-group">
+          <span class="divider"></span>
           <button id="labels" aria-pressed="true" title="Toggle finger numbers" aria-label="Finger numbers"><i data-icon="Hash"></i><span>Fingers</span></button>
           <span class="divider"></span>
           <button id="skeleton" aria-pressed="false" title="Toggle skeleton" aria-label="Skeleton"><i data-icon="Bone"></i><span>Skeleton</span></button>
@@ -107,7 +107,7 @@
         <div id="scale-fingers" role="group" aria-label="Played scale fingering" hidden></div>
         <span id="soft" hidden>Soft</span><span id="sostenuto" hidden>Sostenuto</span><span id="pedal" hidden>Sustain</span>
       </div>
-      <div class="hint"><i data-icon="Mouse"></i>Drag to orbit<span>·</span>Scroll to zoom</div>
+      <div class="hint"><i data-icon="Mouse"></i>Drag: orbit<span>·</span>Scroll: zoom<span>·</span>Shift: move to scrub, scroll for speed</div>
     </section>
     <section id="dock" aria-label="Playback and fingering">
       <div class="transport">
@@ -123,7 +123,7 @@
           <span id="sample-time"></span>
         </div>
         <div class="picker">
-          <button id="speed" data-menu="speed-menu" aria-label="Playback speed" aria-expanded="false"><span>1×</span><i data-icon="ChevronDown"></i></button>
+          <button id="speed" data-menu="speed-menu" aria-label="Playback speed" title="Playback speed (Shift+scroll over the 3D view)" aria-expanded="false"><span>1×</span><i data-icon="ChevronDown"></i></button>
           <div id="speed-menu" class="menu up" hidden></div>
         </div>
         <div id="view-switch" role="group" aria-label="Timeline view">
@@ -167,6 +167,10 @@
           <label class="staff-toggle" id="sheet-staff-control" title="Upper staff → right hand · Lower staff → left hand. Switch to recompute.">
             <input id="sheet-staff-lock" type="checkbox" checked>Staff lock
           </label>
+          <label class="bar-jump" title="Grey: same or unspecified finger. Gold: different hand or finger.">Compare
+            <select id="compare-fingering" aria-label="Compare fingering"></select>
+          </label>
+          <span id="comparison-status"></span>
           <span id="pin-count"></span>
           <strong id="feasible"></strong><span id="comfort"></span><span id="best-score"></span>
           <span id="sheet-hint"></span>
@@ -258,7 +262,7 @@
         </table>
       </div>
       <h3>Planned fingers by note</h3>
-      <p>Changed hand or finger assignments are highlighted relative to the passage default. L = left, R = right; 1 = thumb, 5 = little finger.</p>
+      <p>Changed hand or finger assignments are highlighted relative to the passage default. MusicXML is the printed reference, not a simulated replay. L = left, R = right; 1 = thumb, 5 = little finger.</p>
       <div class="table-wrap">
         <table aria-label="Note-by-note alternative fingerings">
           <thead><tr id="alternative-finger-head"></tr></thead>
@@ -274,21 +278,13 @@
   <dialog id="report-dialog">
     <div class="dialog-title"><h2>Fingering report</h2><button data-close class="icon" aria-label="Close"><i data-icon="X"></i></button></div>
     <div id="summary"></div>
-    <section class="motion-checks" aria-labelledby="check-title">
-      <div class="check-heading"><strong id="check-title">Motion checks</strong><span id="check-status"></span></div>
-      <div id="peaks"></div>
-      <p>Choose a peak to inspect it. Acceleration is shown against engineering limits in m/s². Transfer scores recent directional effort out of 100. Hand checks run at 360 Hz. Arm reach is checked at 60 Hz with a 1 mm tolerance. Reversal travel measures wrist detours over 200 ms. Arm collisions and active muscle recruitment are untested.</p>
-      <p id="angular"></p>
-      <p id="arm-summary"></p>
-      <p id="contact-summary"></p>
-      <p id="muscle-summary" hidden></p>
-    </section>
+    <section id="contact-issues" aria-label="Failed contact checks" hidden></section>
     <button id="pedal-report" hidden></button>
-    <p><span id="duplicates"></span>Each key attack is matched once by pitch within 60 ms. Δ hold compares time from key strike to release. Δ sound includes sustain and sostenuto. Select a row to inspect the strike or its Transfer value to follow the fingertip.</p>
+    <p><span id="duplicates"></span><span id="report-reference"></span> Select a note to open it in sheet music.</p>
     <label class="filter" hidden><input type="checkbox" id="differences"> <span></span></label>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Bar · count</th><th>Note</th><th>Planned</th><th>Played</th><th title="Onset error in milliseconds">Δ start</th><th title="Duration error in milliseconds">Δ hold</th><th title="Duration error including sustain and sostenuto">Δ sound</th><th title="Input and output velocities">Velocity</th><th title="Estimated force on the key and maximum external joint moment in the digit">N / N·m</th><th title="Edge margin at attack and fraction of 4 mm offsets that leave the key">Margin / loss</th><th title="Largest contact displacement while the key stays depressed">Drift</th><th title="Fingertip transfer load at the actual strike, 0 to 100">Transfer</th></tr></thead>
+        <thead><tr><th>Bar · count</th><th>Note</th><th>Computed Fingering</th><th>Reference Fingering</th></tr></thead>
         <tbody id="report"></tbody>
       </table>
     </div>
@@ -331,27 +327,31 @@
     <p>Stretch and rotation are squared model scores. The motion and overlap values come from the simulated geometry. None of these measurements predicts injury.</p>
   </dialog>
   <dialog id="help-dialog">
-    <div class="dialog-title"><h2>Using Keyform</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
-    <p>Drop a piano MIDI or MusicXML file here or choose a sample from the title menu. Processing stays in this browser.</p>
-    <h3>Choose a passage</h3>
-    <p>Import opens a twelve-bar page of the score before any fingering is computed. Drag across bars, Shift-click the last bar or use the From and To fields. Page Up and Page Down browse the score. Use Solve all for the whole piece or solve the highlighted range.</p>
-    <p>Open Passages in sheet music to choose another range. The overview shows note density, with fingered bars in mint. Export in the top bar saves the active replay or a full MusicXML score with the fingerings collected so far. Only the active replay has been simulated as a continuous performance.</p>
-    <h3>Inspect the performance</h3>
-    <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
-    <h3>Practice a scale</h3>
-    <p>Choose a right- or left-hand C major scale from the piece menu. The numbers below the keyboard show which fingers played each note. Spaces mark thumb crossings. Select a digit to inspect the attack. Each run plays the turning note once.</p>
+    <div class="dialog-title"><h2>Guide Fingering</h2><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
+    <h3>Purpose</h3>
+    <p>This app is developed by Carl Witt and serves the purpose of exploring fingerings for music on the piano. Its main purpose is to come up with good suggestions as this can be time consuming when learning a piece.</p>
+    <p>However, it is not sophisticated enough to inform beginners or provide a complete usable fingering for a piece of music without review and changes.</p>
+    <h3>How to use it</h3>
+    <p>Drop a piano MIDI or MusicXML file. No information is sent or stored anywhere, all the processing is done in the browser.</p>
+    <p>Select the bars you'd like to explore. Use Solve all for the whole piece. This might take a while. </p>
+    <h3>Inspect the suggested fingering</h3>
+    <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. Hold Shift over the 3D view and move the mouse left or right without clicking to pause and scrub backward or forward. Shift+scroll up speeds up playback and Shift+scroll down slows it down. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
     <h3>Edit a fingering</h3>
-    <p>Press N to open the score. Select a notehead or label and type 1–5 to pin that finger. Violet marks your selection. The letter beside the pitch shows the hand. Use the note arrows to step through a chord. Delete, Backspace or 0 releases a pin.</p>
+    <p>Press N to open the score view. Select a notehead or label and type 1–5 to pin that finger. Violet marks your selection. The letter beside the pitch shows the hand. Use the note arrows to step through a chord. Delete, Backspace or 0 releases a pin.</p>
+    <p>Choose a fingering under Compare to highlight disagreements in gold. Grey labels agree or have no reference finger. Select a note to see both choices. Printed MusicXML digits are a reference; only pins explicitly saved by this app are restored.</p>
     <p>Staff lock assigns the upper staff to the right hand and the lower staff to the left. Turn it off to allow hand changes, then type L or R before a number or tap a hand and finger. Switching the lock recomputes the score and keeps your pins.</p>
     <p>Use Hand L or R (Shift+L or Shift+R) to pin just the hand, even across a locked staff. Choose Solve free notes to pick the finger. A hollow dot marks a hand pin. Plain digits follow the staff. L and R prefixes mark exceptions.</p>
-    <p>Press Enter or choose Solve free notes to keep the pins and plan the rest. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the replay.</p>
+    <p>Editing a pin automatically solves the free notes and updates playback. Enter or Solve free notes repeats the solve. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers.</p>
+    <p>Use Fingering above the piano to play the initial solution, a trial or the MusicXML reference. The solver fills in missing reference fingers. Previewing does not change the sheet or your pins. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the active replay.</p>
     <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort includes stretch, rotation, acceleration, directional transfer, arm movement, estimated joint load and sensitivity to placement. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
     <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prioritizes shared holds, then MIDI error plus the cost of avoidable finger switches on repeated keys, then comfort. MIDI error combines onset, key and sound duration, and velocity deviations beyond one sample or two velocity steps. Lower is better. The line under the score shows sustain. Open Sustain in the fingering report to inspect the timing deduction for short presses and quick changes.</p>
     <h3>Check hand stress</h3>
     <p>Press S to switch between the piano roll and six hand maps with synchronized traces. Select a segment to inspect it. Use the overlap arrows to inspect possible collisions.</p>
-    <h3>Understand the result</h3>
-    <p>Keyform uses MyoHand, MyoArm and MyoTorso joint geometry. Inspect the active arms and trunk in the Pianist camera. Hands are sampled at 360 Hz. MuJoCo estimates passive tension from wrist and finger poses at 60 Hz when enabled. The roll, sound and exported MIDI come from measured attacks. Red outlines mark missed notes.</p>
-    <p>The solver can anticipate grace notes, spread wide chords under the sustain pedal and release keys early. It can miss or add notes. Review the fingering report to inspect differences. MyoHand checks are kinematic. They cannot establish human playability.</p>
+    <h3>Credits</h3>
+    <p>Guide Fingering uses MyoHand, MyoArm and MyoTorso joint geometry. These are models of the human body and its muscles. 
+      The app uses MuJoCo as physics engine to simulate the movements and interactions with the keyboard. The roll, sound and exported MIDI come from simulated key press events.</p>
+    <p>The solver can make mistakes or fail to find a solution for the simulated hands to produce the desired music. It can miss or add notes. Review the fingering report to inspect differences.</p>
+    <p>I guess for the sake of completeness I should add that I do not take responsibility for any injuries that may occur while trying to enact the suggested fingerings.</p>
     <div class="shortcuts">
       <span><kbd>Space</kbd> Play / pause</span><span><kbd>←</kbd><kbd>→</kbd> Step</span>
       <span><kbd>L</kbd> Loop / left hand in score</span><span><kbd>M</kbd> Mute</span>

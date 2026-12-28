@@ -2,11 +2,14 @@ import { linkRadius, PARTS, vector } from './hand.ts'
 import { capsuleContacts, restingCompression, surfaceHeightAt, travelAt, type Key, type KeyBody } from './keyboard.ts'
 import { thumbOnSide, type HandPose } from './motion.ts'
 import { clamp, sign } from './types.ts'
-import type { Point } from './types.ts'
+import type { Point, Side } from './types.ts'
 
 export { PARTS }
 export const PALM = 15,
   WRIST = 16
+export const LEFT_FOREARM = -2, RIGHT_FOREARM = -3
+export const armRadius = { elbow: 34, forearm: 32, wrist: 18, cuff: 20 }
+export type Forearms = Partial<Record<Side, { wrist: Point; elbow: Point }>>
 export type Capsule = { region?: 'nail' | 'link'; id: number; a: Point; b: Point; r: number }
 export type Pair = { s: number; t: number; x: number; y: number; z: number }
 const pair: Pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
@@ -41,6 +44,40 @@ export function segmentDistance(a: Point, b: Point, c: Point, d: Point, out = pa
   out.y = wy + uy * s - vy * t
   out.z = wz + uz * s - vz * t
   return Math.sqrt(out.x * out.x + out.y * out.y + out.z * out.z)
+}
+
+// Enclose the tapered sleeve and cuff using the widest cross-section
+// reachable by each hand capsule, including its rounded ends.
+export function forearmContacts(
+  bodies: Capsule[], arms: Forearms, margin: number,
+  visit: (body: Capsule, contact: Pair, distance: number, overlap: number) => void,
+) {
+  const { cuff, wrist: start, forearm: end, elbow: joint } = armRadius
+  for (const b of bodies) {
+    const arm = b.id < PARTS ? arms.right : arms.left
+    if (!arm) continue
+    const { wrist, elbow } = arm
+    const reach = b.r + margin
+    const bound = joint + reach
+    if (Math.min(b.a.x, b.b.x) > Math.max(wrist.x, elbow.x) + bound ||
+        Math.max(b.a.x, b.b.x) < Math.min(wrist.x, elbow.x) - bound ||
+        Math.max(b.a.z, b.b.z) < Math.min(wrist.z, elbow.z) - bound) continue
+    const d = segmentDistance(b.a, b.b, wrist, elbow)
+    if (d >= bound) continue
+    const dx = elbow.x - wrist.x, dy = elbow.y - wrist.y, dz = elbow.z - wrist.z
+    const length = Math.hypot(dx, dy, dz)
+    const along = (p: Point) => (p.x - wrist.x) * dx + (p.y - wrist.y) * dy + (p.z - wrist.z) * dz
+    const far = (Math.max(along(b.a), along(b.b)) / length + reach) / length
+    const radius = Math.max(cuff, start + (end - start) * Math.min(far, 1))
+    if (d < radius + reach) visit(b, pair, d, radius + reach - d)
+    if (far * length > length - joint) {
+      const dist = segmentDistance(b.a, b.b, elbow, elbow)
+      if (dist < joint + reach) {
+        pair.t = 1
+        visit(b, pair, dist, joint + reach - dist)
+      }
+    }
+  }
 }
 
 // The rigid capsules supplied by MyoHand overlap at the soft webbing.
@@ -162,6 +199,7 @@ export function collisions(
   poses: HandPose[],
   depths: Float32Array,
   record: (a: number, b: number, mm: number) => void,
+  arms?: Forearms,
 ) {
   const bodies = poses.flatMap(bodiesFor)
   const check = (a: Capsule, b: Capsule, _: Pair, __: number, mm: number) => {
@@ -170,11 +208,13 @@ export function collisions(
   nearPairs(bodies, 0, check)
   // Native capsule centers are offset from the anatomical landmarks.
   // Check both the visible hand and the original MyoHand link volumes.
-  nativePairs(
-    poses.flatMap((p) => p.native ?? []),
-    check,
-  )
-  keyPenetrations(fingertipBodies(bodies, poses.flatMap(p => p.native ?? [])), depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
+  const native = poses.flatMap(p => p.native ?? [])
+  nativePairs(native, check)
+  const shell = fingertipBodies(bodies, native)
+  if (arms) forearmContacts(shell, arms, 0, (body, _, __, mm) => {
+    if (mm > .01) record(body.id, body.id < PARTS ? RIGHT_FOREARM : LEFT_FOREARM, mm)
+  })
+  keyPenetrations(shell, depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
 }
 export function keyPenetrations(
   bodies: Capsule[],
@@ -192,7 +232,9 @@ export function keyPenetrations(
       // A light touch can compress the pad even while the key is returning.
       if (!limits && overlap > travel && overlap <= restingCompression(key, z)) return
       const mm = surfaceHeightAt(key, z) - (depth === 1 ? travel : Math.min(travel, allowance)) - bottom
-      if (mm > 0.01) record(body, key, t, mm)
+      // During projection, even a sub-tolerance excess above the pad's
+      // resting compression will move an unplayed key on replay.
+      if (mm > (allowance > limit && depth < 1 ? 0 : .01)) record(body, key, t, mm)
     }, Math.max(0, -limit))
   }
 }

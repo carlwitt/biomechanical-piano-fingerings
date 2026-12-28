@@ -1,6 +1,6 @@
 import { HZ } from '../engine/simulate.ts'
 import type { Result } from '../engine/simulate.ts'
-import { PALM, PARTS, WRIST } from '../engine/collisions.ts'
+import { LEFT_FOREARM, PALM, PARTS, RIGHT_FOREARM, WRIST } from '../engine/collisions.ts'
 import { STRIDE, largestPart, metrics, valueAt } from '../engine/stress.ts'
 import type { Measures, Metric } from '../engine/stress.ts'
 import { clamp, pitchName, sides } from '../engine/types.ts'
@@ -11,6 +11,8 @@ const names = { stretch: 'Stretch', acceleration: 'Acceleration', transfer: 'Tra
 const digits = ['Thumb', 'Index', 'Middle', 'Ring', 'Little']
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 export function partName(part: number) {
+  if (part === LEFT_FOREARM) return 'L Forearm'
+  if (part === RIGHT_FOREARM) return 'R Forearm'
   if (part < 0) return 'Key ' + pitchName(-part)
   const side = part < PARTS ? 'L' : 'R'
   const id = part % PARTS

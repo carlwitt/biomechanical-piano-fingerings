@@ -139,7 +139,7 @@ test('one key printed on both staves still needs only one contact and can use ei
   }
 })
 
-test('resolve independent ties before combining coincident notes and retain the other voice’s constraint', () => {
+test('resolve independent ties before combining coincident notes and retain the other voice’s reference', () => {
   const pin = '<notations><technical><fingering>2</fingering></technical></notations>'
   const s = read(
     voice(2, 2) + backup + voice(3, 2, 'start', pin, 'dynamics="100"') + voice(3, 2, 'stop') + voice(3, 1),
@@ -152,9 +152,10 @@ test('resolve independent ties before combining coincident notes and retain the 
       [0.5, 0.625, 75],
     ],
   )
-  assert.deepEqual(s.notation!.pins, { 0: { side: 'right', finger: 2 } })
+  assert.deepEqual(s.notation!.pins, {})
+  assert.deepEqual(s.notation!.fingers, { 0: { side: 'right', finger: 2 } })
   assert.deepEqual(s.unisons, { 0: 2 })
-  assert.deepEqual(readMusicXML(markedXML(s.notation!, s.notation!.pins), 'saved').notes, s.notes)
+  assert.deepEqual(readMusicXML(markedXML(s.notation!, s.notation!.fingers, false, {}), 'saved').notes, s.notes)
 })
 test('overlapping same-pitch attacks at distinct performance times remain separate', () => {
   const s = read(voice(2, 2) + backup + voice(3, 2, '', '', 'attack="0.05"'))

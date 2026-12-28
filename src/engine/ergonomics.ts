@@ -1,28 +1,19 @@
 import type { Plan } from './planner.ts'
-import { solve, simulate, type Evaluation, type Result } from './simulate.ts'
-import { fitsPin, handOnly, requiredHand, sides } from './types.ts'
+import { replayReference, solve, simulate, type Evaluation, type Result } from './simulate.ts'
+import { completeFingering, fitsPin, sides } from './types.ts'
 import type { Score, Settings, PinMap } from './types.ts'
 import { assess, compareGrades } from './assessment.ts'
 export { assess, choicesOf } from './assessment.ts'
 
-// A previously exported suggestion may have been computed with a different
-// hand policy. Preserve explicit pins, including any conflicts for review.
-export function importedFingers(score: Score, settings: Settings): PinMap {
-  const notation = score.notation
-  if (!notation) return {}
-  for (const n of score.notes) {
-    if (handOnly(notation.pins[n.id])) return notation.pins
-    const hand = requiredHand(n, settings)
-    if (hand && notation.fingers[n.id] && notation.fingers[n.id].side !== hand) return notation.pins
-  }
-  return notation.fingers
-}
-
 // Batch exports and offline rendering use the same baseline and edit
 // evaluator as the interactive worker.
 export function simulateImported(score: Score, settings: Settings, context: Evaluation) {
+  if (completeFingering(score)) {
+    const result = replayReference(score, settings, context)
+    return { automatic: result, result }
+  }
   const automatic = simulate(score, settings, undefined, context)
-  const pins = importedFingers(score, settings)
+  const pins = score.notation?.pins ?? {}
   const result = Object.keys(pins).length ? simulateFingering(score, settings, pins, automatic, context) : automatic
   return { automatic, result }
 }

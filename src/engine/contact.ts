@@ -1,4 +1,4 @@
-import { keyFor, LENGTH, ON, PIVOT, resistanceN, SHARP_FRONT, surfaceAt, type Key, type Keyboard } from './keyboard.ts'
+import { FRONT_MARGIN, keyFor, LENGTH, ON, PIVOT, resistanceN, SHARP_FRONT, surfaceAt, type Key, type Keyboard } from './keyboard.ts'
 import { poseAt, type HandMotion } from './motion.ts'
 import { clamp, type Strike } from './types.ts'
 
@@ -41,7 +41,7 @@ export function contactStability(key: Key, x: number, z: number) {
   return { marginMm, lostFraction: lost / action.directions }
 }
 
-type Contact = ReturnType<typeof contactStability> & { forceN: number; momentNm: number; driftMm: number }
+type Contact = ReturnType<typeof contactStability> & { forceN: number; momentNm: number; driftMm: number; frontMarginMm: number }
 
 export function contactLoads(board: Keyboard, motions: HandMotion[]) {
   const readings = new Map<Strike, Contact>()
@@ -51,8 +51,9 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
     maxDriftMm = 0
   let moment = 0,
     instability = 0,
-    vulnerable = 0
-  for (const [hit, { x, z, stroke, driftMm }] of board.contacts) {
+    vulnerable = 0,
+    nearFront = 0
+  for (const [hit, { x, z, stroke, driftMm, frontMarginMm }] of board.contacts) {
     const key = keyFor(hit.pitch)!
     const forceN = strikeForce(key, z, stroke)
     const stability = contactStability(key, x, z)
@@ -70,14 +71,18 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
         momentNm = Math.max(momentNm, (Math.abs(leverMm) * forceN) / 1000)
       }
     }
-    readings.set(hit, { ...stability, forceN, momentNm, driftMm })
+    readings.set(hit, { ...stability, forceN, momentNm, driftMm, frontMarginMm })
     maxDriftMm = Math.max(maxDriftMm, driftMm)
     forcePeakN = Math.max(forcePeakN, forceN)
     momentPeakNm = Math.max(momentPeakNm, momentNm)
     minMarginMm = Math.min(minMarginMm, stability.marginMm)
     if (stability.lostFraction) vulnerable++
     moment += clamp(momentNm / action.momentReferenceNm, 0, 1) ** 2
-    instability += stability.lostFraction ** 2
+    // Include a slide toward the lip after attack. Use the larger risk
+    // so a strike close to the front is not charged twice for that edge.
+    const shortfall = clamp(1 - frontMarginMm / FRONT_MARGIN, 0, 1)
+    if (shortfall > 0) nearFront++
+    instability += Math.max(stability.lostFraction, shortfall) ** 2
   }
   const count = Math.max(1, readings.size)
   // Small, bounded experimental deductions. Neither is a feasibility limit.
@@ -91,6 +96,7 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
       maxDriftMm,
       minMarginMm: readings.size ? minMarginMm : null,
       vulnerable,
+      nearFront,
       momentPenalty,
       stabilityPenalty,
       penalty: momentPenalty + stabilityPenalty,

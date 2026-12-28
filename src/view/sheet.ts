@@ -1,11 +1,11 @@
 import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay'
 import { assess, choicesOf, compareGrades } from '../engine/assessment.ts'
-import { importedFingers } from '../engine/ergonomics.ts'
 import { fingeringSignature, pinsFor } from '../engine/explore.ts'
 import { barTimes } from '../engine/book.ts'
 import { markedXML, notationFor } from '../engine/musicxml.ts'
 import type { Result } from '../engine/simulate.ts'
 import {
+  completeFingering,
   pitchName,
   requiredHand,
   sides,
@@ -13,6 +13,7 @@ import {
   type PinMap,
   type Pin,
   fitsPin,
+  fingeringConflict,
   handOnly,
   type FingeringMap,
   type Notation,
@@ -27,7 +28,10 @@ const $ = (id: string) => document.getElementById(id)!
 const button = (id: string) => $(id) as HTMLButtonElement
 const digit = (f?: Pin) => (f ? (f.side === 'left' ? 'L' : 'R') + (f.finger ?? '·') : '–')
 type Evaluation = ReturnType<typeof assess>
-type Trial = { result: Result; grade: Evaluation; choices: FingeringMap }
+type Trial = { label: string; result: Result; grade: Evaluation; choices: FingeringMap }
+type Reference = { choices: FingeringMap; plan?: Result['solution'] }
+type Simulation = { kind: 'preview'; label: string; reference: Reference } |
+  { kind: 'auto' | 'edit'; fixed: PinMap } | { kind: 'search' }
 
 export function sheetMusic(
   seek: (t: number, adjacent?: boolean) => void,
@@ -38,6 +42,8 @@ export function sheetMusic(
 ) {
   const panel = $('sheet'),
     staffLock = $('sheet-staff-lock') as HTMLInputElement,
+    compareWith = $('compare-fingering') as HTMLSelectElement,
+    playback = $('playback-fingering') as HTMLSelectElement,
     paper = $('paper'),
     page = $('page'),
     engraving = $('engraving'),
@@ -48,6 +54,7 @@ export function sheetMusic(
     best: Trial | undefined,
     bestFit: Trial | undefined,
     current: Trial,
+    preview: Pick<Trial, 'label' | 'result'> | undefined,
     pins: PinMap = {},
     handOverride: Side | undefined,
     draft: PinMap = {},
@@ -59,9 +66,10 @@ export function sheetMusic(
     layoutKey = ''
   let grade: Evaluation | undefined,
     job: Worker | undefined,
-    searching = false,
+    pending: Simulation | undefined,
     status = ''
-  const seen = new Set<string>()
+  const seen = new Map<string, string>()
+  const references = new Map<string, Reference>()
   const excluded = new Set<string>()
   const edits: { id: number; previous?: Pin }[] = []
   const heads = new Map<number, SVGElement[]>(),
@@ -69,6 +77,24 @@ export function sheetMusic(
   const buttons = new Map<HTMLButtonElement, Choice>()
   let playing = new Set<number>()
   let syncPedal: ((time: number) => void) | undefined
+
+  function addReference(label: string, choices: FingeringMap, plan?: Result['solution']) {
+    if (!references.has(label)) {
+      compareWith.add(new Option(label, label))
+      playback.add(new Option(label === 'MusicXML' ? 'Reference' : label, label))
+    }
+    // Keep compact plans, not a full set of 360 Hz frames for every trial.
+    references.set(label, { choices, plan })
+  }
+  function reportReference() {
+    const label = compareWith.value || 'MusicXML'
+    const choices = references.get(label)?.choices
+    return choices && { label, choices }
+  }
+  compareWith.onchange = () => {
+    update()
+    panel.focus({ preventScroll: true })
+  }
   function sharedLabel(id: number) {
     const count = initial.score.unisons?.[id]
     return count ? count + ' voices · 1 key' : ''
@@ -76,7 +102,8 @@ export function sheetMusic(
   // Passage previews reuse the same result object on return. Keep the
   // original reference score and pending pins attached to that replay.
   function snapshot() {
-    return { automatic, current, best, bestFit, draft, grade, selected, edits: [...edits], seen: [...seen] }
+    return { automatic, current, preview, best, bestFit, draft, grade, selected, edits: [...edits], seen: [...seen],
+      references: [...references], comparison: compareWith.value }
   }
   const previews = new WeakMap<Result, ReturnType<typeof snapshot>>()
   function lockedHand() {
@@ -121,16 +148,28 @@ export function sheetMusic(
       if (trial && compatible(trial)) excluded.add(fingeringSignature(trial.result.solution))
   }
   function compare(result: Result) {
-    const trial = { result, grade: assess(result), choices: choicesOf(result) }
+    const signature = fingeringSignature(result.solution)
+    const label = seen.get(signature) ?? (result.search.reference ? 'MusicXML' : seen.size ? 'Trial ' + seen.size : 'Initial')
+    const trial = { label, result, grade: assess(result), choices: choicesOf(result) }
     if (trial.grade.possible && (!best || compareGrades(trial.grade, best.grade) < 0)) best = trial
     consider(trial)
-    const signature = fingeringSignature(result.solution)
-    seen.add(signature)
+    if (!seen.has(signature) && !result.search.reference) addReference(label, trial.choices, result.solution)
+    seen.set(signature, label)
     excluded.add(signature)
     return trial
   }
   function update() {
     if (!initial) return
+    const searching = pending?.kind === 'search'
+    const lockedEdits = searching || pending?.kind === 'edit'
+    const autoSolving = pending?.kind === 'auto'
+    const previewing = pending?.kind === 'preview' ? pending.label : undefined
+    playback.disabled = !!job && !previewing
+    playback.setAttribute('aria-busy', String(!!job))
+    playback.value = previewing ?? preview?.label ?? current.label
+    $('playback-status').textContent = previewing ? 'Preparing preview…' : autoSolving ? 'Solving pins…' :
+      preview ? 'Preview · Sheet: ' + current.label : ''
+    $('cancel-preview').hidden = !autoSolving && !previewing
     const n = initial.score.notes[selected]
     const shared = sharedLabel(n.id)
     $('note-name').textContent = source?.labels[n.id] ?? pitchName(n.pitch)
@@ -140,13 +179,13 @@ export function sheetMusic(
     const side = entryHand(n.id)
     const locked = lockedHand()
     staffLock.checked = initial.settings.lockStaffHands !== false
-    staffLock.disabled = !!job || initial.settings.mode !== 'both'
+    staffLock.disabled = lockedEdits || initial.settings.mode !== 'both'
     $('entry-hand').textContent = side === 'left' ? 'L' : 'R'
     $('entry-hand').className = side
     $('entry-hand').title = 'Type 1–5 for the ' + side + ' hand' + (locked ? '' : ', or L / R to change hand')
     for (const hand of sides) {
       const el = button('pin-' + hand)
-      el.disabled = !!job || (initial.settings.mode !== 'both' && initial.settings.mode !== hand)
+      el.disabled = lockedEdits || (initial.settings.mode !== 'both' && initial.settings.mode !== hand)
       el.setAttribute('aria-pressed', String(pins[n.id]?.side === hand && !pins[n.id]?.finger))
     }
     const fixed = !!pins[n.id]
@@ -155,26 +194,28 @@ export function sheetMusic(
     $('pin-count').textContent = count + ' pinned'
     const pin = button('pin-current')
     pin.textContent = fixed ? 'Unpin' : 'Pin'
-    pin.disabled = !!job || !f
+    pin.disabled = lockedEdits || !f
     pin.setAttribute('aria-pressed', String(fixed))
     pin.title = fixed
       ? 'Release ' + (pins[n.id].finger ? digit(f) : pins[n.id].side + ' hand') + ' (Delete, Backspace or 0)'
       : 'Pin the displayed finger ' + digit(f)
     for (const [el, choice] of buttons) {
       el.setAttribute('aria-pressed', String(digit(choice) === digit(f)))
-      el.disabled = !!job || (!!locked && choice.side !== locked)
+      el.disabled = lockedEdits || (!!locked && choice.side !== locked)
       const shortcut = choice.side === side ? String(choice.finger) : digit(choice)[0] + ' then ' + choice.finger
       el.title = 'Pin ' + choice.side + ' finger ' + choice.finger +
         (locked && choice.side !== locked ? ' · Hand locked' : ' (' + shortcut + ')')
     }
     button('note-prev').disabled = selected === 0
     button('note-next').disabled = selected === initial.score.notes.length - 1
-    button('undo-finger').disabled = !edits.length || !!job
+    button('undo-finger').disabled = !edits.length || lockedEdits
     button('solve-free').disabled = !!job
-    button('score-fingers').disabled = searching
-    button('score-fingers').textContent = job && !searching ? 'Cancel' : 'Score fingering'
-    button('auto-fingers').disabled = !!job
-    button('auto-fingers').textContent = count ? 'Clear pins' : 'Auto'
+    button('score-fingers').disabled = searching || !!previewing
+    button('score-fingers').textContent = lockedEdits && !searching ? 'Cancel' : 'Score fingering'
+    button('auto-fingers').disabled = lockedEdits
+    button('auto-fingers').textContent = count ? 'Clear pins' : automatic.result.search.reference ? 'Reset' : 'Auto'
+    button('auto-fingers').title = automatic.result.search.reference ?
+      'Clear all pins and restore the reference fingering' : 'Clear all pins and restore the initial automatic fingering'
     button('find-best').textContent = searching ? 'Stop search' : 'Search'
     button('find-best').disabled = !!job && !searching
     button('restore-best').disabled = !!job || !bestFit
@@ -209,8 +250,21 @@ export function sheetMusic(
         ? grade === current.grade ? 'Replay failed checks' : 'Previous replay retained'
         : '')
     const failed = new Set(grade?.failed)
-    for (const [id, el] of marks) {
+    const reference = references.get(compareWith.value)?.choices
+    let conflicts = 0
+    for (const { id } of initial.score.notes) {
       const f = draft[id]
+      const other = reference?.[id]
+      const conflict = fingeringConflict(f, other)
+      if (conflict) conflicts++
+      const el = marks.get(id)
+      if (!el) continue
+      el.classList.toggle('conflict', conflict)
+      el.classList.toggle('matched', !!reference && !conflict)
+      const description = el.dataset.noteLabel + ' · ' + digit(f) +
+        (pins[id] ? (pins[id].finger ? ' pinned' : ' hand pinned') : ' suggested') +
+        (reference ? ' · Reference ' + digit(other) + (conflict ? ' · Conflict' : '') : '')
+      el.title = description
       const normal = f?.finger && source?.staffHands[id] === f.side
       const label = normal ? String(f.finger) : digit(f)
       if (el.textContent !== label) el.textContent = label
@@ -224,14 +278,11 @@ export function sheetMusic(
       el.classList.toggle('selected', id === n.id)
       el.classList.toggle('playing', playing.has(id))
       el.setAttribute('aria-pressed', String(id === n.id))
-      el.setAttribute(
-        'aria-label',
-        el.title +
-          ' · ' +
-          digit(f) +
-          (pins[id] ? (pins[id].finger ? ' pinned' : ' hand pinned') : ' suggested'),
-      )
+      el.setAttribute('aria-label', description)
     }
+    $('comparison-status').textContent = reference
+      ? conflicts + (conflicts === 1 ? ' conflict' : ' conflicts') + ' · Displayed ' + digit(f) + ' · Reference ' + digit(reference[n.id])
+      : ''
     for (const [id, els] of heads) for (const el of els) el.classList.toggle('selected', n.id === id)
   }
   function reveal(id: number, mode: 'selection' | 'replay' | 'seek' = 'selection') {
@@ -283,14 +334,15 @@ export function sheetMusic(
     return hand && played[id]?.side !== hand ? automatic.choices[id] : played[id]
   }
   function changed() {
+    if (job) cancel()
     handOverride = undefined
     status = ''
     refreshBestFit()
-    grade = initial.score.notes.every((n) => digit(draft[n.id]) === digit(played[n.id]))
-      ? current.grade
-      : undefined
-    update()
-    refreshLayout()
+    if ((!Object.keys(pins).length || automatic.grade.possible) && compatible(automatic)) use(automatic)
+    else {
+      run({ kind: 'auto', fixed: pins })
+      refreshLayout()
+    }
   }
   function pinnedLayout() {
     return Object.entries(pins).filter(([id, pin]) => pin.side !== source?.staffHands[+id])
@@ -308,8 +360,8 @@ export function sheetMusic(
       if (choice) pins[id] = choice
       else delete pins[id]
       draft[id] = choice ?? revert(id)
+      changed()
     }
-    changed()
   }
   function pinHand(side: Side) {
     const pinned = pins[initial.score.notes[selected].id]
@@ -344,22 +396,25 @@ export function sheetMusic(
   function cancel() {
     job?.terminate()
     job = undefined
-    searching = false
+    pending = undefined
     status = ''
     update()
   }
   function use(trial: Trial) {
     if (!compatible(trial)) return
+    const reload = preview || current !== trial
+    preview = undefined
     handOverride = undefined
     current = trial
     grade = trial.grade
     played = trial.choices
     draft = { ...played }
-    apply(trial.result)
+    if (reload) apply(trial.result)
     update()
     refreshLayout()
   }
   $('auto-fingers').onclick = () => {
+    if (job) cancel()
     status = ''
     pins = {}
     edits.length = 0
@@ -377,18 +432,33 @@ export function sheetMusic(
       notify((e as Error).message)
     }
   }
-  function run(fixed?: PinMap) {
-    if (job) {
-      cancel()
+  function playPreview(label: string, result: Result) {
+    preview = label === current.label ? undefined : { label, result }
+    apply(result)
+    update()
+  }
+  playback.onchange = () => {
+    const label = playback.value
+    if (job) cancel()
+    playback.blur()
+    const cached = [current, automatic, best, bestFit].find(trial => trial?.label === label)
+    if (cached && (cached === current || cached === automatic || cached.grade.possible)) {
+      playPreview(label, cached.result)
       return
     }
+    run({ kind: 'preview', label, reference: references.get(label)! })
+  }
+  $('cancel-preview').onclick = cancel
+  function run(request: Simulation) {
+    if (job) cancel()
     const { score, settings } = initial
     const worker = (job = new Simulator())
     handOverride = undefined
-    searching = !fixed
+    pending = request
     const before = excluded.size
-    status = searching ? 'Comparing candidates…' : 'Testing the full score…'
-    if (fixed) grade = undefined
+    status = request.kind === 'search' ? 'Comparing candidates…' :
+      request.kind === 'preview' ? 'Preparing preview…' : 'Solving fingering…'
+    if ('fixed' in request) grade = undefined
     update()
     worker.onerror = () => {
       if (worker !== job) return
@@ -403,8 +473,15 @@ export function sheetMusic(
         return
       }
       cancel()
+      if (request.kind === 'preview') {
+        const check = data.error ? undefined : assess(data.result)
+        if (!check?.possible)
+          notify('Preview unavailable · ' + (data.error || check?.reason || 'Impossible in model') + ' · Previous replay retained')
+        else playPreview(request.label, data.result)
+        return
+      }
       if (data.error) {
-        if (fixed || Object.keys(pins).length)
+        if ('fixed' in request || Object.keys(pins).length)
           grade = {
             failed: [],
             possible: false,
@@ -430,31 +507,41 @@ export function sheetMusic(
         grade = trial.grade
         if (grade.possible) use(trial)
       }
+      if (request.kind === 'auto' && grade && !grade.possible)
+        notify((grade.reason || 'Impossible in model') + ' · Previous replay retained')
       update()
     }
-    worker.postMessage(
-      fixed
-        ? { kind: 'edits', score, settings, pins: fixed, baseline: automatic.result.solution }
-        : { kind: 'search', score, settings, pins, excluded: [...excluded], beamWidth: 28 },
-    )
+    if (request.kind === 'search') {
+      worker.postMessage({ kind: 'search', score, settings, pins, excluded: [...excluded], beamWidth: 28 })
+    } else if (request.kind === 'edit' && automatic.result.search.reference) {
+      worker.postMessage({ kind: 'solve', score, settings, pins: request.fixed })
+    } else if (request.kind === 'preview' && request.label === 'MusicXML' && completeFingering(score)) {
+      worker.postMessage({ kind: 'reference', score, settings })
+    } else if (request.kind === 'preview' && request.reference.plan) {
+      worker.postMessage({ kind: 'preview', score, settings, plan: request.reference.plan })
+    } else {
+      const fixed = request.kind === 'preview' ? request.reference.choices : request.fixed
+      worker.postMessage({ kind: 'edits', score, settings, baseline: automatic.result.solution, pins: fixed })
+    }
   }
-  $('solve-free').onclick = () => run(pins)
+  $('solve-free').onclick = () => run({ kind: 'edit', fixed: pins })
   $('score-fingers').onclick = () => {
-    if (job) {
+    if (job && pending?.kind !== 'auto') {
       cancel()
       return
     }
     if (grade?.possible && initial.score.notes.every((n) => digit(draft[n.id]) === digit(played[n.id]))) {
+      if (preview) playPreview(current.label, current.result)
       status = 'Current replay already scored'
       update()
     } else {
       const fixed = { ...draft }
       for (const [id, pin] of Object.entries(pins))
         if (handOnly(pin)) fixed[+id] = { ...fixed[+id], overrideStaff: true }
-      run(fixed)
+      run({ kind: 'edit', fixed })
     }
   }
-  $('find-best').onclick = () => run()
+  $('find-best').onclick = () => job ? cancel() : run({ kind: 'search' })
 
   function keydown(event: KeyboardEvent) {
     if (!initial || panel.hidden || document.body.classList.contains('expanded') || event.isComposing)
@@ -471,7 +558,7 @@ export function sheetMusic(
       return true
     }
     if (key === 'enter' && target === panel) {
-      if (!job && !event.repeat) run(pins)
+      if (!job && !event.repeat) run({ kind: 'edit', fixed: pins })
       return true
     }
     if (key === 'escape' && handOverride) {
@@ -480,7 +567,7 @@ export function sheetMusic(
       return true
     }
     if (!['l', 'r', '0', 'backspace', 'delete'].includes(key) && !/^[1-5]$/.test(key)) return false
-    if (job || event.repeat) return true
+    if (pending?.kind === 'edit' || pending?.kind === 'search' || event.repeat) return true
     if (key === 'l' || key === 'r') {
       const hand = key === 'l' ? 'left' : 'right'
       if (event.shiftKey && !button('pin-' + hand).disabled) {
@@ -601,8 +688,8 @@ export function sheetMusic(
         const n = score.notes[index]
         const el = document.createElement('button')
         el.dataset.id = String(id)
-        el.title = (source.labels[n.id] ?? pitchName(n.pitch)) + ' · ' + clock.label(n.start)
-        if (sharedLabel(id)) el.title += ' · ' + sharedLabel(id)
+        el.dataset.noteLabel = (source.labels[n.id] ?? pitchName(n.pitch)) + ' · ' + clock.label(n.start)
+        if (sharedLabel(id)) el.dataset.noteLabel += ' · ' + sharedLabel(id)
         el.style.left = x + 'px'
         // A single ledger line or dense chord should only use extra space
         // locally. Leave clear space around the noteheads in that column.
@@ -678,6 +765,8 @@ export function sheetMusic(
   $('show-sheet').onclick = show
   return {
     show,
+    addReference,
+    reportReference,
     inspect(index: number) {
       if (!initial?.score.notes[index]) return
       show()
@@ -687,7 +776,7 @@ export function sheetMusic(
     keydown,
     selection: () => selected,
     load(result: Result, keep?: PinMap, focus?: number) {
-      if (current && !job) previews.set(current.result, snapshot())
+      if (current && !job) previews.set(preview?.result ?? current.result, snapshot())
       const saved = previews.get(result)
       cancel()
       initial = saved?.automatic.result ?? result
@@ -714,8 +803,13 @@ export function sheetMusic(
       excluded.clear()
       edits.length = 0
       pins = pinsFor(result.score, keep ?? result.score.notation?.pins ?? {})
-      const imported = keep ? pins : importedFingers(result.score, result.settings)
+      compareWith.replaceChildren(new Option('Off', ''))
+      playback.replaceChildren()
+      preview = saved?.preview
+      references.clear()
       if (saved) {
+        for (const [label, { choices, plan }] of saved.references) addReference(label, choices, plan)
+        compareWith.value = saved.comparison
         automatic = saved.automatic
         current = saved.current
         best = saved.best
@@ -723,12 +817,15 @@ export function sheetMusic(
         grade = saved.grade
         draft = saved.draft
         edits.push(...saved.edits)
-        for (const key of saved.seen) seen.add(key)
+        for (const [key, label] of saved.seen) seen.set(key, label)
         refreshBestFit()
       } else {
+        const imported = result.score.notation?.fingers
+        if (imported && Object.keys(imported).length) addReference('MusicXML', imported)
         automatic = current = compare(result)
         grade = current.grade
-        draft = { ...current.choices, ...imported }
+        // A hand-only pin must not erase the printed digit on import.
+        draft = result.search.reference ? { ...current.choices } : { ...current.choices, ...pins }
       }
       played = current.choices
       update()
@@ -737,11 +834,12 @@ export function sheetMusic(
         sync(t)
         void render()
       }
-      if (!saved && Object.keys(imported).some((id) => digit(imported[+id]) !== digit(played[+id])))
-        run(imported)
+      if (!saved && Object.keys(pins).some((id) => !fitsPin(played[+id], pins[+id])))
+        run({ kind: 'auto', fixed: pins })
     },
     time: sync,
     draft: () => ({ ...draft }),
+    choices: () => current.choices,
     busy: () => !!job,
     pins() {
       return { ...pins }

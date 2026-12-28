@@ -1,7 +1,8 @@
-import { assess, compareGrades } from '../engine/assessment.ts'
+import { assess, choicesOf, compareGrades } from '../engine/assessment.ts'
 import { compareCandidates, type Candidate } from '../engine/explore.ts'
 import type { Result } from '../engine/simulate.ts'
-import { clamp, pitchName, type PinMap } from '../engine/types.ts'
+import { clamp, fingeringConflict, pitchName, type FingeringMap, type PinMap } from '../engine/types.ts'
+import { digit } from '../engine/report.ts'
 import type { AlternativeReply } from '../worker.ts'
 import Simulator from '../worker.ts?worker&inline'
 import { scoreBook, barLabel, type Book, type Range } from '../engine/book.ts'
@@ -9,9 +10,9 @@ import { musicalClock } from '../engine/grid.ts'
 import { showComfort } from './score.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
-type Entry = Candidate & { label: string; grade: ReturnType<typeof assess> }
+type Entry = Candidate & { label: string; grade: ReturnType<typeof assess>; choices: FingeringMap }
 
-export function alternatives(load: (result: Result, index: number, pins: PinMap) => void, message: (text: string) => void) {
+export function alternatives(load: (result: Result, index: number, pins: PinMap, alternatives?: Entry[]) => void, message: (text: string) => void) {
   const dialog = $<HTMLDialogElement>('alternatives-dialog')
   const form = $<HTMLFormElement>('passage-form')
   const range = $<HTMLFieldSetElement>('passage-range')
@@ -70,7 +71,7 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap)
       preview.onclick = () => {
         active = entry.signature
         previewing = true
-        load(entry.result, -1, searchPins)
+        load(entry.result, -1, searchPins, sorted.filter(other => other !== entry))
         render()
         dialog.close()
       }
@@ -79,25 +80,27 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap)
     }))
     const headings = $('alternative-finger-head')
     headings.replaceChildren()
-    for (const label of ['Bar · count', 'Note', ...sorted.map(entry => entry.label)]) {
+    const score = entries[0]?.result.score
+    const imported = score?.notation?.fingers
+    const columns = sorted.map(({ label, choices }) => ({ label, choices }))
+    if (imported && Object.keys(imported).length) columns.push({ label: 'MusicXML', choices: imported })
+    for (const label of ['Bar · count', 'Note', ...columns.map(entry => entry.label)]) {
       const cell = document.createElement('th')
       cell.scope = 'col'
       cell.textContent = label
       headings.append(cell)
     }
-    const baseline = entries.find(entry => entry.baseline)?.result.solution.assignments
-    const score = entries[0]?.result.score
+    const baseline = entries.find(entry => entry.baseline)?.choices
     const clock = score && musicalClock(score)
     $('alternative-fingers').replaceChildren(...(score?.notes ?? []).map(note => {
       const tr = document.createElement('tr')
       tr.insertCell().textContent = clock!.label(note.start)
       tr.insertCell().textContent = score?.notation?.labels[note.id] ?? pitchName(note.pitch)
-      const original = baseline?.find(n => n.id === note.id)
-      for (const entry of sorted) {
-        const fingering = entry.result.solution.assignments.find(n => n.id === note.id)
+      for (const entry of columns) {
+        const fingering = entry.choices[note.id]
         const cell = tr.insertCell()
-        cell.textContent = fingering ? (fingering.side === 'left' ? 'L' : 'R') + fingering.finger : 'Unassigned'
-        if (fingering?.finger !== original?.finger || fingering?.side !== original?.side) cell.className = 'changed'
+        cell.textContent = digit(fingering) || (entry.choices === imported ? '—' : 'Unassigned')
+        if (fingeringConflict(fingering, baseline?.[note.id])) cell.className = 'changed'
       }
       return tr
     }))
@@ -148,7 +151,7 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap)
         message(data.error)
       } else if (data.kind === 'candidate') {
         const candidate = data.candidate
-        entries.push({ ...candidate, grade: assess(candidate.result), label: candidate.baseline ? 'Default' :
+        entries.push({ ...candidate, choices: choicesOf(candidate.result), grade: assess(candidate.result), label: candidate.baseline ? 'Default' :
           'Alternative ' + (entries.filter(entry => !entry.baseline).length + 1) })
         render()
         $('alternative-status').textContent = label + ' · ' + entries.length + ' fingerings compared…'

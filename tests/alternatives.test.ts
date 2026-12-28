@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { explore, fingeringSignature, passage } from '../src/engine/explore.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { alternativePlans } from '../src/engine/planner.ts'
-import { simulate } from '../src/engine/simulate.ts'
+import { simulate, stages, type ProgressUpdate } from '../src/engine/simulate.ts'
 import { defaults } from '../src/engine/types.ts'
 
 const score = scoreFromNotes('passage test', 120, [
@@ -13,28 +13,23 @@ const score = scoreFromNotes('passage test', 120, [
 ])
 score.pedal = [{ start: .5, end: 2.5 }, { start: 3, end: 4.5 }]
 
-test('solver progress follows real replay phases without changing the result', () => {
+test('solver progress reports nominal stages with iterations without changing the result', () => {
   const excerpt = passage(score, 1, 2.4)
-  const steps: string[] = []
-  const reported = simulate(excerpt, defaults, undefined, step => steps.push(step))
+  const updates: ProgressUpdate[] = []
+  const reported = simulate(excerpt, defaults, undefined, update => updates.push(update))
   const ordinary = simulate(excerpt, defaults)
-  const phases = [
-    'Planning finger assignments',
-    'Evaluating initial fingering',
-    'Preparing wrist paths',
-    'Optimizing joint trajectories',
-    'Refining collision clearance',
-    'Replaying physical key contacts',
-    'Validating note accuracy',
-    'Searching additional fingering paths',
-  ]
-  let previous = -1
-  for (const phase of phases) {
-    const index = steps.findIndex((step, i) => i > previous && step.startsWith(phase))
-    assert.ok(index > previous, 'Missing or out-of-order phase: ' + phase)
-    previous = index
-  }
-  assert.match(steps.at(-1)!, /^Selected best result/)
+  const order = Object.keys(stages)
+  const reached = updates.flatMap(u => 'stage' in u ? [u.stage] : [])
+  assert.deepEqual([...new Set(reached)], ['plan', 'initial', 'alternatives', 'inertia'])
+  reached.forEach((stage, i) => assert.ok(i === 0 || order.indexOf(stage) >= order.indexOf(reached[i - 1]),
+    'Stage moved backwards: ' + reached[i - 1] + ' → ' + stage))
+  const tried = updates.flatMap(u => 'stage' in u && u.stage === 'alternatives' && u.iteration ? [u.iteration] : [])
+  assert.ok(tried.length > 0)
+  assert.deepEqual(tried, tried.map((_, i) => i + 1))
+  const details = updates.flatMap(u => 'detail' in u ? [u.detail] : [])
+  for (const phase of ['Preparing wrist paths', 'Optimizing joint trajectories', 'Refining collision clearance',
+    'Replaying physical key contacts', 'Validating note accuracy', 'Searching additional fingering paths'])
+    assert.ok(details.some(detail => detail.includes(phase)), 'Missing phase: ' + phase)
   assert.deepEqual(reported.solution, ordinary.solution)
   assert.deepEqual(reported.strikes, ordinary.strikes)
   assert.deepEqual(reported.viability, ordinary.viability)

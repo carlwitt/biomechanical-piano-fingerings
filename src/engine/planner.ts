@@ -3,7 +3,7 @@ import { fingerChanges, clearanceTime, groupAttacks, legatoCost, spanLimit, tran
 import { scaleRun, scaleStep } from './scale.ts'
 import { neutralX, postureCost, pressTarget, solveDigit } from './reach.ts'
 import { clamp, pitchName, handOnly, requiredHand, sides, sign } from './types.ts'
-import type { Point, Choice, PinMap, Fingering, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
+import type { Point, Choice, PinMap, Fingering, FingeringMap, Source, Side, Settings, Wrist, PedalSpan } from './types.ts'
 
 export interface Anchor extends Wrist { time: number }
 export interface Plan {
@@ -138,6 +138,44 @@ export class FingeringError extends Error {
   }
 }
 class NoPath extends FingeringError {}
+
+// Fit wrist anchors to the supplied digits in one pass. Keep the written
+// holds for the motion model, including notes that span a later chord.
+export function referencePlan(notes: Source[], settings: Settings, fingers: FingeringMap): Plan {
+  const anchors: Plan['anchors'] = { left: [], right: [] }
+  const assignments: Fingering[] = []
+  let held: Fingering[] = []
+  let travel = 0, effort = 0
+  for (const n of notes) {
+    if (!keyFor(n.pitch)) throw new FingeringError('Note outside the 88 keys.', n.start)
+  }
+  for (const group of groupAttacks(notes)) {
+    const time = group[0].start
+    const slots = new Set(group.map(n => slotFor(fingers[n.id])))
+    if (slots.size !== group.length) throw new FingeringError('Two notes need the same finger.', time)
+    held = held.filter(h => h.end > time + .010 && !slots.has(slotFor(h)) && !group.some(n => n.pitch === h.pitch))
+    for (const side of sides) {
+      const incoming = group.filter(n => fingers[n.id].side === side)
+      if (!incoming.length) continue
+      const placements: Placement[] = held.filter(h => h.side === side)
+        .map(h => ({ note: h, target: h.target, finger: h.finger }))
+      for (const n of incoming) {
+        const { finger, overrideStaff } = fingers[n.id]
+        const hand = requiredHand(n, settings)
+        const note = overrideStaff || (hand && hand !== side) ? { ...n, handPin: side } : n
+        placements.push({ note, finger })
+      }
+      const fit = fitHand(placements, side, anchors[side].at(-1), time, settings)
+      anchors[side].push(fit.anchor)
+      assignments.push(...fit.additions)
+      held.push(...fit.additions)
+      travel += fit.travel
+      effort += fit.cost
+    }
+  }
+  assignments.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  return { assignments, anchors, travel, effort }
+}
 
 // A key that releases at an onset still occupies space during the next
 // downstroke. Price the time the hand would have to release it early.

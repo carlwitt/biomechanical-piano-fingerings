@@ -1,7 +1,7 @@
 import './style.css'
 import clairURL from '../examples/clair-de-lune-claude-debussy.mxl?url&inline'
 import {
-  createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
+  createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw,
 } from 'lucide'
@@ -11,19 +11,20 @@ import { readMidi, writeMidi } from './engine/midi.ts'
 import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
 import { musicalClock } from './engine/grid.ts'
 import { choicesOf } from './engine/assessment.ts'
-import { thumbNailPenalty } from './engine/contact-audit.ts'
 import { printedRange, scoreBook, type Book, type Range } from './engine/book.ts'
 import { passages } from './view/passages.ts'
+import { showContactIssues } from './view/contacts.ts'
 import { sheetMusic } from './view/sheet.ts'
-import { digit, rows, asCsv, peakTransfer, pedalCsv } from './engine/report.ts'
+import { digit, rows, asCsv, pedalCsv } from './engine/report.ts'
 import { pedalSummary, showPedals, pedalIndicators } from './view/pedals.ts'
 import { scaleFingers } from './view/scale.ts'
+import { solverStages } from './view/progress.ts'
 import { HZ, type Result } from './engine/simulate.ts'
-import { clamp, defaults, sides } from './engine/types.ts'
+import { clamp, completeFingering, defaults, fingeringConflict, sides } from './engine/types.ts'
 import type { PinMap, Score, Mode, Settings } from './engine/types.ts'
 import { createScene } from './view/scene.ts'
 import type { CameraView } from './view/scene.ts'
-import { measurements, partName } from './view/measurements.ts'
+import { measurements } from './view/measurements.ts'
 import { alternatives } from './view/alternatives.ts'
 import { timeline, formatTime } from './view/roll.ts'
 import Simulator from './worker.ts?worker&inline'
@@ -33,7 +34,7 @@ const exercises = [rightScale, leftScale, ...builtInExamples.filter(s => s !== r
 const clair = { name: 'Clair de lune', bars: ['29-30', '41-42'] }
 const examples = [...exercises, clair]
 
-const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Box, Scan, Hash, Bone,
+const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, Scan, Hash, Bone,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw }
 type Icon = keyof typeof icons
@@ -68,9 +69,17 @@ const browser = passages(solveSelection, returnToReplay)
 let settings: Settings = { ...defaults }
 let importMode: Mode = defaults.mode
 let highlightFinger: ((t: number) => void) | undefined
-const explorer = alternatives((data, index, pins) => { stop(); load(data, index, false, pins) }, message)
+const explorer = alternatives((data, index, pins, alternatives = []) => {
+  stop()
+  load(data, index, false, pins)
+  for (const { label, choices, result } of alternatives) sheet.addReference(label, choices, result.solution)
+}, message)
 $('alternatives').onclick = () => {
   if (!result) return
+  if (sheet.busy()) {
+    message('Finish or cancel the current fingering simulation first.')
+    return
+  }
   stop()
   explorer.open(result, example, player.time, sheet.pins())
 }
@@ -82,10 +91,12 @@ const roll = timeline($('roll'), seek, start => {
 })
 const measures = measurements(roll, seek, stop)
 const sheet = sheetMusic(selectNote, data => {
+  const playing = player.active
   stop()
   const t = player.time
   load(data, example, true)
   seek(t)
+  if (playing) play()
 }, xml => save(xml, 'application/vnd.recordare.musicxml+xml', ' - fingering.musicxml'), message, () => measures.show(false))
 const position = $<HTMLInputElement>('position')
 position.oninput = () => seek(position.valueAsNumber)
@@ -111,6 +122,10 @@ function seek(time: number, adjacent = false) {
   const t = clamp(time, 0, result.duration)
   player.seek(t)
   update(t, adjacent && !player.active)
+}
+function stepFrames(frames: number) {
+  if (player.active) stop()
+  seek((Math.round(player.time * HZ) + frames) / HZ)
 }
 function selectNote(time: number, adjacent = false) {
   stop()
@@ -251,13 +266,32 @@ function cameraMenu(view: CameraView) {
     cameraMenu(v)
   })
 }
-function speedMenu(rate: number) {
+const speeds = [.25, .5, .75, 1, 1.25, 1.5, 2]
+function setSpeed(rate: number) {
+  if (rate !== player.speed) player.seek(player.time, rate)
   $('speed').firstElementChild!.textContent = rate + '×'
-  menuOptions('speed-menu', [.25, .5, .75, 1, 1.25, 1.5, 2], rate, r => r + '×', r => {
-    player.seek(player.time, r)
-    speedMenu(r)
-  })
+  menuOptions('speed-menu', speeds, rate, r => r + '×', setSpeed)
 }
+function shiftOnly(e: MouseEvent) {
+  return e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+}
+let sceneX: number | undefined
+$('scene').onmouseleave = () => { sceneX = undefined }
+$('scene').onmousemove = e => {
+  const dx = e.clientX - (sceneX ?? e.clientX)
+  sceneX = e.clientX
+  if (dx && !e.buttons && shiftOnly(e)) stepFrames(dx)
+}
+// Capture before OrbitControls zooms. Some browsers map Shift+wheel to deltaX.
+$('scene').addEventListener('wheel', e => {
+  if (!shiftOnly(e)) return
+  const delta = e.deltaY || e.deltaX
+  if (!delta) return
+  e.preventDefault()
+  e.stopPropagation()
+  const rate = speeds[speeds.indexOf(player.speed) - Math.sign(delta)]
+  if (rate !== undefined) setSpeed(rate)
+}, { capture: true, passive: false })
 function playExample(i: number) {
   if (i === exercises.length) {
     const bytes = Uint8Array.from(atob(clairURL.split(',')[1]), c => c.charCodeAt(0))
@@ -275,7 +309,7 @@ function pieceMenu() {
     examples[i].name + (examples[i] === rightScale ? ' · Right hand' : examples[i] === leftScale ? ' · Left hand' : ''), playExample)
 }
 cameraMenu('Perspective')
-speedMenu(1)
+setSpeed(player.speed)
 pieceMenu()
 
 function load(data: Result, index: number, edited = false, keep?: PinMap, focus?: number) {
@@ -318,11 +352,11 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   for (const side of sides) {
     document.querySelector('.legend .' + side)!.classList.toggle('unused', !data.motions.some(m => m.side === side))
   }
-  document.title = score.name + ' · Keyform'
+  document.title = score.name + ' · Guide Fingering'
   pieceMenu()
   measures.load(data)
   roll.load(data, clock)
-  scene?.load(data)
+  scene?.load(data, edited)
   if (!edited) sheet.load(data, keep, focus)
   if (inspectNote != null) {
     sheet.inspect(inspectNote)
@@ -338,7 +372,7 @@ function metric(value: number) {
   return value < .1 ? '&lt;0.1 ms' : value.toFixed(1) + ' ms'
 }
 function remember() {
-  if (book && result) book.remember(result.score, sheet.draft(), sheet.pins(), choicesOf(result))
+  if (book && result) book.remember(result.score, sheet.draft(), sheet.pins(), sheet.choices())
 }
 function showBook() {
   if (!result || worker) return
@@ -372,20 +406,20 @@ function returnToReplay() {
   browser.close()
   $('piece-name').textContent = result.score.name
 }
-function solveSelection(range?: Range) {
+function solveSelection(range?: Range, imported = false) {
   if (!book || worker) return
   try {
     const whole = !range || (range.first === 0 && range.last === book.labels.length - 1)
     const part = whole ? book.score : book.excerpt(range!)
     const keep = book.completed.size ? book.constraints(part) : undefined
-    compute(part, bookIndex, settings, keep, { range: whole ? undefined : range })
+    compute(part, bookIndex, settings, keep, { range: whole ? undefined : range, reference: imported && !!completeFingering(part) })
   } catch (e) {
     message((e as Error).message)
   }
 }
 $('browse-score').onclick = showBook
 $('cancel-solve').onclick = () => cancelSolve?.()
-function compute(score: Score, index: number, opts: Settings, keep?: PinMap, selection?:{range?:Range}) {
+function compute(score: Score, index: number, opts: Settings, keep?: PinMap, selection?: { range?: Range; reference?: boolean }) {
   stop()
   const resume = keep && result?.score === score ? { time: player.time, focus: sheet.selection() } : undefined
   explorer.reset()
@@ -394,15 +428,17 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   sheetLock.disabled = true
   worker?.terminate()
   $('score-browser').inert = $('dock').inert = $('stage').inert = $('footer-controls').inert = true
-  const log = $('solve-log')
-  log.replaceChildren()
-  function appendStep(text: string) {
-    const line = document.createElement('li')
-    line.textContent = text
-    log.append(line)
-    log.scrollTop = log.scrollHeight
+  const reference = selection?.reference
+  const title = reference ? 'Preparing reference playback' : 'Solving fingering'
+  $('solve-title').textContent = title + '…'
+  $('loading').setAttribute('aria-label', title)
+  $('solve-stages').hidden = !!reference
+  if (reference) {
+    $('solve-stages').replaceChildren()
+    $('solve-status').textContent = title
   }
-  appendStep('Starting solver · ' + score.notes.length + ' notes')
+  const progress = reference ? undefined : solverStages($('solve-stages'), $('solve-status'), opts)
+  $('solve-size').textContent = '· ' + score.notes.length + ' notes'
   $('loading').hidden = false
   $('loading').setAttribute('aria-busy', 'true')
   $('message').hidden = true
@@ -410,6 +446,9 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   $<HTMLButtonElement>('export-hands-xml').disabled = true
   $<HTMLButtonElement>('alternatives').disabled = true
   const job = worker = new Simulator()
+  function recover() {
+    if (reference && book) browser.show(book, false)
+  }
   const finish = () => {
     job.terminate()
     worker = undefined
@@ -425,17 +464,21 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   }
   cancelSolve = () => {
     finish()
+    recover()
     if (browser.visible()) $('score-browser').focus()
     else message('Solve cancelled.')
   }
   job.onmessage = ({ data }: MessageEvent<SimulationReply>) => {
     if (worker !== job) return
     if ('kind' in data && data.kind === 'progress') {
-      appendStep(data.step)
+      progress?.(data.update)
       return
     }
     finish()
-    if ('error' in data) message(data.error)
+    if ('error' in data) {
+      recover()
+      message(data.error)
+    }
     else if ('result' in data) {
       if(selection) activeRange=selection.range
       else if(!keep){book=undefined;activeRange=undefined}
@@ -448,11 +491,12 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   job.onerror = () => {
     if (worker !== job) return
     finish()
+    recover()
     message('The simulation could not start. Try a shorter MIDI snippet or another browser.')
   }
-  job.postMessage({ score, settings: opts })
+  job.postMessage({ kind: reference ? 'reference' : 'simulate', score, settings: opts })
 }
-function openBook(next: Book, index: number, presets: Range[] = []) {
+function openBook(next: Book, index: number, presets: Range[] = [], reference = false) {
   stop()
   cancelSolve?.()
   explorer.reset()
@@ -468,15 +512,19 @@ function openBook(next: Book, index: number, presets: Range[] = []) {
   $('piece-name').textContent = next.score.name
   $('pieces').title = next.score.name
   $('demo').hidden = true
-  document.title = next.score.name + ' · Keyform'
+  document.title = next.score.name + ' · Guide Fingering'
   $<HTMLButtonElement>('export').disabled = true
-  browser.show(book, false, presets[0], presets)
+  if (reference) {
+    browser.close()
+    compute(next.score, index, settings, undefined, { reference: true })
+  } else browser.show(book, false, presets[0], presets)
 }
 async function openFile(file: File) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer())
     const read = /\.(musicxml|mxl|xml)$/i.test(file.name) ? readMusicXML : readMidi
-    openBook(scoreBook(read(bytes, file.name)), -1)
+    const score = read(bytes, file.name)
+    openBook(scoreBook(score), -1, [], !!completeFingering(score))
   } catch (e) { message(e instanceof Error ? e.message : 'Invalid MIDI file.') }
 }
 const upload = $<HTMLInputElement>('upload')
@@ -498,7 +546,7 @@ window.ondrop = e => {
 function save(content: BlobPart, type: string, suffix: string, name=result?.score.name) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([content], { type }))
-  a.download = (name ?? 'Keyform').replace(/\.(midi?|musicxml|xml|mxl)$/i, '') + suffix
+  a.download = (name ?? 'Guide Fingering').replace(/\.(midi?|musicxml|xml|mxl)$/i, '') + suffix
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
@@ -576,10 +624,6 @@ $('model').onsubmit = e => {
   else if(result)compute(result.score,example,next,sheet.pins())
 }
 
-function delta(value: number | null) {
-  if (value == null) return '—'
-  return Math.abs(value) < .05 ? '0.0 ms' : (value > 0 ? '+' : '') + value.toFixed(1) + ' ms'
-}
 function showReport() {
   if (!result) return
   stop()
@@ -594,112 +638,44 @@ function showReport() {
     ['Finger switch cost', result.fingerChangePenalty.toFixed(3)],
   ].map(([label, value]) => '<div>' + label + '<b>' + value + '</b></div>').join('')
   const dialog = $<HTMLDialogElement>('report-dialog')
-  const { motionPassed, peaks, bounds, angular, angularViolations, invalidCoordinates, collisionFrames, accelerationFrames } = result.viability
-  $('angular').textContent = 'Peak angular acceleration · Fingers ' + angular.finger.toFixed(0) + ' / ' + angular.fingerLimit +
-    ' · Wrist and forearm ' + angular.wrist.toFixed(0) + ' / ' + angular.wristLimit + ' rad/s²'
-  const arm = result.body.summary
-  $('arm-summary').textContent = 'MyoArm + MyoTorso · ' +
-    (result.search.smoothed ? 'Smoother path selected' : 'Original path retained') +
-    ' · Wrist travel ' + arm.travelMm.toFixed(0) + ' mm · Reversal travel ' + arm.reversalMm.toFixed(0) +
-    ' mm · Wrist RMS ' + arm.rmsWrist.toFixed(2) + ' m/s² · Peak wrist gap ' + arm.maxResidualMm.toFixed(2) +
-    ' mm at ' + clock.label(arm.peakTime) + ' · Arm deduction ' + arm.penalty.toFixed(2) + ' pts'
-  $('arm-summary').classList.toggle('bad', !arm.reachable)
-  const contact = result.contacts.summary
-  const audit = result.viability.contact
-  $('contact-summary').classList.toggle('bad', !result.viability.contactPassed)
-  const muscles = result.muscles
-  $('muscle-summary').hidden = !muscles
-  if (muscles) {
-    const { peak, rate, count, version, penalty } = muscles
-    $('muscle-summary').textContent = 'MuJoCo ' + version + ' · ' + count + ' muscles per hand at ' + rate +
-      ' Hz · Peak passive tension ' + peak.forceN.toFixed(2) + ' N · ' + peak.side + ' ' + peak.muscle +
-      ' at ' + clock.label(peak.frame / HZ) + ' · Muscle deduction ' + penalty.toFixed(2) + ' pts'
-  }
-  const thumbNail = thumbNailPenalty(audit.thumbNail)
-  $('contact-summary').textContent = result.search.fingerings + ' distinct fingering' +
-    (result.search.fingerings === 1 ? '' : 's') + ' tested · Estimated peak force ' +
-    contact.forcePeakN.toFixed(2) + ' N · Peak finger moment ' + contact.momentPeakNm.toFixed(3) +
-    ' N·m · ' + contact.vulnerable + ' attacks sensitive to a 4 mm shift · Contact deduction ' +
-    contact.penalty.toFixed(2) + ' pts · Legato deduction ' + result.legatoPenalty.toFixed(2) + ' pts' +
-    (result.patternPenalty ? ' · Scale pattern deduction ' + result.patternPenalty + ' pts' : '') +
-    (audit.crossingNail ? ' · Thumb nail edge at crossings ' + audit.crossingNail : '') +
-    (thumbNail ? ' · Thumb nail ' + audit.thumbNail + ' · Thumb nail deduction ' + thumbNail.toFixed(2) + ' pts' : '') +
-    (result.viability.contactPassed ? ' · Fingertip support and clearance passed' :
-      ' · Key samples outside limits · Unplayed ' + audit.unintended + ' · Nail ' + audit.nail +
-      ' · Outside pad ' + audit.unsupported + ' · Shallow hold ' + audit.shallow)
-  $('check-title').textContent = 'MyoHand · ' + Math.round(100 * result.settings.scale) + '%'
-  $('check-status').classList.toggle('bad', !motionPassed)
-  $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
-    invalidCoordinates + ' invalid coordinates · ' + collisionFrames + ' collision frames · ' +
-      accelerationFrames + ' over limit · ' + angularViolations + ' angular violations' + (arm.reachable ? '' : ' · Arm reach exceeded')
-  const cards = $('peaks')
-  cards.replaceChildren()
-  function card(label: string, value: string, hint: string, bad: boolean, action?: () => void) {
-    const el = document.createElement('button')
-    const caption = document.createElement('span'), num = document.createElement('b'), time = document.createElement('span')
-    caption.textContent = label
-    num.textContent = value
-    time.textContent = hint
-    el.append(caption, num, time)
-    el.classList.toggle('bad', bad)
-    el.disabled = !action
-    if (action) el.onclick = () => { dialog.close(); action() }
-    cards.append(el)
-  }
-  for (const key of ['digit','palm','wrist'] as const) {
-    const { frame, value, part } = peaks[key]
-    card(partName(part), value.toFixed(1) + ' / ' + bounds[key], clock.label(frame / HZ) + ' ↗',
-      value > bounds[key], () => measures.inspect(part, frame))
-  }
-  const peak = peakTransfer(result)
-  card('Transfer', peak.value + ' / 100', clock.label(peak.frame / HZ) + ' ↗',
-    false, peak.value ? () => measures.inspect(peak.part, peak.frame) : undefined)
-  const worst = result.measures.overlaps.reduce<typeof result.measures.overlaps[number] | undefined>(
-    (p, o) => !p || o.mm > p.mm ? o : p, undefined)
-  card('Collision', result.viability.maxCollision.toFixed(2) + ' mm',
-    worst ? clock.label(worst.peak / HZ) + ' ↗' : '0 frames', !!collisionFrames,
-    worst ? () => measures.inspect(worst.a, worst.peak) : undefined)
+  showContactIssues(result, clock.label, time => { dialog.close(); seek(time) })
   $('duplicates').textContent = result.score.duplicates ?
     'Ignored ' + result.score.duplicates + ' duplicate zero-length notes. ' : ''
   if (result.score.unisons) $('duplicates').textContent += 'The × count shows how many voices share one key attack. '
   const filter = $<HTMLInputElement>('differences')
-  const entries = rows(result)
-  const issues = entries.filter(r => !r.input || !r.hit || Math.abs(r.sounding!) > 100)
+  const reference = sheet.reportReference()
+  $('report-reference').textContent = reference ? 'Reference: ' + reference.label + '. Gold marks conflicts.' :
+    'Choose a reference under Compare in sheet music.'
+  const { score } = result
+  const indices = new Map(score.notes.map((n, i) => [n.id, i]))
+  const entries = rows(result).map(row => {
+    const other = row.input ? reference?.choices[row.input.id] : undefined
+    return { ...row, other, conflict: fingeringConflict(row.assignment, other) }
+  })
+  const issues = entries.filter(r => reference ? r.conflict : !r.input || !r.hit || Math.abs(r.sounding!) > 100)
   filter.parentElement!.hidden = issues.length === 0
   filter.checked = false
-  filter.nextElementSibling!.textContent = 'Only missed or extra notes and sound errors over 100 ms (' + issues.length + ')'
+  filter.nextElementSibling!.textContent = (reference ? 'Only fingering conflicts' :
+    'Only missed or extra notes and sound errors over 100 ms') + ' (' + issues.length + ')'
   const display = () => {
     $('report').replaceChildren(...(filter.checked ? issues : entries).map(r => {
       const tr = document.createElement('tr')
-      tr.tabIndex = 0
-      const c = r.contact
-      const values = [clock.label(r.time), r.name + (r.voices > 1 ? ' ×' + r.voices : ''), digit(r.assignment) || (r.input ? '—' : 'Extra'),
-        digit(r.hit) || 'Missed', delta(r.onset), delta(r.duration), delta(r.sounding), (r.input?.velocity ?? '—') + ' → ' + (r.hit?.velocity ?? '—'),
-        c ? c.forceN.toFixed(2) + ' / ' + c.momentNm.toFixed(3) : '—',
-        c ? c.marginMm.toFixed(1) + ' mm / ' + Math.round(c.lostFraction * 100) + '%' : '—',
-        c ? c.driftMm.toFixed(1) + ' mm' : '—']
-      values.forEach((value, i) => {
-        const td = tr.insertCell()
-        td.textContent = value
-        if (i === 2) td.className = r.assignment?.side ?? 'bad'
-        if (i === 3) td.className = r.hit?.side ?? 'bad'
-        if (i === 6 && Math.abs(r.sounding ?? 0) > 100) td.className = 'bad'
-      })
-      const cell = tr.insertCell()
-      const landing = r.transfer
-      if (landing) {
-        const button = document.createElement('button')
-        button.textContent = landing.value + ' ↗'
-        button.title = 'Inspect transfer at ' + partName(landing.part)
-        button.onclick = e => {
-          e.stopPropagation()
-          dialog.close()
-          measures.inspect(landing.part, landing.frame)
-        }
-        cell.append(button)
-      } else cell.textContent = '—'
-      tr.onclick = () => { dialog.close(); seek(r.hit?.start ?? r.time) }
-      tr.onkeydown = e => { if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tr.click() } }
+      tr.classList.toggle('conflict', r.conflict)
+      tr.insertCell().textContent = clock.label(r.time)
+      const note = document.createElement('button')
+      const name = r.input ? score.notation?.labels[r.input.id] ?? r.name : r.name
+      note.textContent = name + (r.voices > 1 ? ' ×' + r.voices : '')
+      note.title = r.input ? 'Show note in sheet music' : 'Jump to extra strike'
+      tr.insertCell().append(note)
+      tr.insertCell().textContent = digit(r.assignment) || (r.input ? '—' : 'Extra')
+      tr.insertCell().textContent = digit(r.other) || '—'
+      tr.onclick = () => {
+        dialog.close()
+        if (r.input) {
+          sheet.inspect(indices.get(r.input.id)!)
+          $('sheet').focus({ preventScroll: true })
+        } else seek(r.time)
+      }
       return tr
     }))
     $('report').parentElement!.parentElement!.scrollTop = 0
@@ -722,8 +698,7 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 's') { e.preventDefault(); measures.toggle(); return }
   if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     e.preventDefault()
-    stop()
-    seek((Math.round(player.time * HZ) + (e.key === 'ArrowRight' ? 1 : -1)) / HZ)
+    stepFrames(e.key === 'ArrowRight' ? 1 : -1)
     return
   }
   if (e.target === sheetLock || e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.key !== ' ')) return
@@ -755,8 +730,8 @@ if (embedded) {
     const source = scoreBook(score)
     openBook(source, -1)
     settings.mode = embedded.dataset.mode as Mode
-    solveSelection(printedRange(source.labels, embedded.dataset.bars))
-  } else compute(score, -1, settings)
+    solveSelection(printedRange(source.labels, embedded.dataset.bars), true)
+  } else compute(score, -1, settings, undefined, { reference: !!completeFingering(score) })
 } else if (query.get('piece') === 'clair') {
   playExample(exercises.length)
   const bars = query.get('bars')

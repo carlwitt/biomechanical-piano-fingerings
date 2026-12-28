@@ -5,6 +5,7 @@ import { collisions, keyBodiesOf } from '../src/engine/collisions.ts'
 import { examples, pedalStudy } from '../src/engine/examples.ts'
 import { capsuleContacts, keyFor, keys, Keyboard, SHARP_FLAT_FRONT, SHARP_FRONT, surfaceHeightAt, travelAt, type ContactRegion } from '../src/engine/keyboard.ts'
 import { ContactAudit } from '../src/engine/contact-audit.ts'
+import { contactLoads } from '../src/engine/contact.ts'
 import { limits, rad, Rig } from '../src/engine/hand.ts'
 import { validate } from '../src/engine/validation.ts'
 import { contactRegion, padsOf, poseAt } from '../src/engine/motion.ts'
@@ -190,7 +191,32 @@ test('a tight chromatic chord can use the gap or the front while honoring pins',
   }
 })
 
-test('the final chord keeps the left index centered without moving neighboring keys', () => {
+test('front edge risk increases during a hold on naturals and sharps', () => {
+  for (const pitch of [60, 61]) {
+    const key = keyFor(pitch)!
+    const board = new Keyboard()
+    const press = (margin: number, frame: number) => {
+      const z = key.front - margin
+      const y = surfaceHeightAt(key, z) + 8 - .98 * travelAt(key, z)
+      board.step([{ side: 'left', finger: 1, radius: 8, point: { x: key.x, y, z } }], frame / HZ, 1 / HZ)
+      return contactLoads(board, [])
+    }
+    assert.equal(press(12, 0).summary.stabilityPenalty, 0)
+    assert.equal(press(6, 1).summary.stabilityPenalty, 0)
+    const close = press(5, 2).summary
+    assert.ok(close.stabilityPenalty > 0)
+    assert.equal(close.nearFront, 1)
+    assert.equal(close.vulnerable, 0)
+    const edge = press(1, 3).summary
+    assert.ok(edge.stabilityPenalty > close.stabilityPenalty)
+    const back = press(12, 4)
+    assert.equal(board.strikes.length, 1)
+    assert.equal(back.readings.get(board.strikes[0])!.frontMarginMm, 1)
+    assert.equal(back.summary.stabilityPenalty, edge.stabilityPenalty)
+  }
+})
+
+test('the final chord keeps a straight wrist, supported thumb and centered left index', () => {
   const score = examples.find(score => score.name === 'Chord progression')!
   const result = simulate(score)
   assert.ok(assess(result).possible)
@@ -212,6 +238,11 @@ test('the final chord keeps the left index centered without moving neighboring k
   const end = final.find(n => n.pitch === g.pitch)!.end
   for (let frame = Math.ceil(start * HZ); frame <= end * HZ; frame++) {
     const pose = poseAt(left, frame / HZ)
+    // Overhead heading relative to the keys. Negative is counterclockwise.
+    const heading = Math.atan2(-pose.palm![2], pose.palm![8]) / rad
+    assert.ok(heading > -18.5 && heading < 0)
+    assert.ok(Math.abs(pose.q![4]) < 2.5 * rad)
+    assert.ok(-pose.chains[0].points[3].z >= 6)
     assert.ok(Math.abs(pose.chains[1].points[3].x - g.x) < 2)
     assert.equal(contactRegion(pose, 1), 'pad')
     // Keep the idle fingers away from their 15 degree abduction stops.
@@ -252,6 +283,37 @@ test('the final chord keeps the left index centered without moving neighboring k
   assert.ok(Math.abs(assess(result).handComfort - tolerated.handComfort - 2) < 1e-9)
 })
 
+test('unintended contacts group adjacent samples and identify the finger and other key at the deepest press', () => {
+  const audit = new ContactAudit([{ id: 0, pitch: 64, start: 0, end: 1, velocity: 64 }])
+  const board = new Keyboard()
+  const pad = { side: 'right', finger: 3, region: 'pad', radius: 7, point: { x: 0, y: 0, z: 0 } } as const
+  board.owners[64 - 21] = pad
+  board.requests[64 - 21] = 1
+  for (const [frame, depth] of [.25, .625, .5, 0, .25].entries()) {
+    board.owners[65 - 21] = { ...pad, region: 'link', finger: frame === 1 ? 3 : 4 }
+    board.requests[65 - 21] = depth
+    audit.sample(board, frame / HZ)
+  }
+  assert.equal(audit.summary.unintended, 4)
+  assert.deepEqual(audit.issues.map(e => [e.pitch, e.first, e.last, e.peak, e.depth, e.owner?.finger, e.alsoHeld]), [
+    [65, 0, 2, 1, .625, 3, 64],
+    [65, 4, 4, 4, .25, 4, undefined],
+  ])
+})
+
+test('a shallow hold reports the weakest sample without blaming a returning key on its previous owner', () => {
+  const audit = new ContactAudit([{ id: 0, pitch: 60, start: 0, end: 1, velocity: 64 }])
+  const board = new Keyboard()
+  board.owners[60 - 21] = { side: 'left', finger: 2, region: 'link', radius: 7, point: { x: 0, y: 0, z: 0 } }
+  for (const [frame, depth] of [.5, 0, .25].entries()) {
+    board.requests[60 - 21] = depth
+    audit.sample(board, (36 + frame) / HZ)
+  }
+  assert.deepEqual(audit.issues.map(e => [e.kind, e.peak, e.owner?.finger]), [
+    ['shallow', 37, undefined], ['unsupported', 36, 2], ['unsupported', 38, 2],
+  ])
+})
+
 test('the side of the thumb nail is expected at crossings and tolerated elsewhere', () => {
   const at = (id: number, pitch: number, finger: number): Fingering =>
     ({ id, pitch, start: id / 2, end: id / 2 + .4, velocity: 64, side: 'right', finger, target: { x: 0, y: 0, z: 0 } })
@@ -269,6 +331,7 @@ test('the side of the thumb nail is expected at crossings and tolerated elsewher
   touch(line[1], 'nail')
   touch(line[3], 'thumb nail')
   assert.deepEqual(audit.summary, { unintended: 0, unsupported: 0, shallow: 0, nail: 1, thumbNail: 1, crossingNail: 1 })
+  assert.deepEqual(audit.issues.map(e => [e.kind, e.pitch]), [['nail', 62]])
 })
 
 test('the three-pedal study preserves key releases, soft attacks and independent sounding tails', () => {

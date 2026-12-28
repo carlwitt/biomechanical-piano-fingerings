@@ -5,8 +5,8 @@ import { strToU8, zipSync } from 'fflate'
 import { readMidi, scoreFromNotes } from '../src/engine/midi.ts'
 import { handAssignedXML, markedXML, midiStaff, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
 import { simulate } from '../src/engine/simulate.ts'
-import { defaults, requiredHand, type FingeringMap } from '../src/engine/types.ts'
-import { choicesOf, importedFingers, simulateFingering, assess } from '../src/engine/ergonomics.ts'
+import { completeFingering, defaults, requiredHand, type FingeringMap } from '../src/engine/types.ts'
+import { choicesOf, simulateImported, simulateFingering, assess } from '../src/engine/ergonomics.ts'
 import { plan } from '../src/engine/planner.ts'
 import { explore, passage } from '../src/engine/explore.ts'
 
@@ -148,6 +148,36 @@ test('a tied note stays one attack across tempo changes, parts and pedal events'
   )
   assert.deepEqual(s.notation!.noteIds, [0, 0, 1])
   assert.equal(markedXML(s.notation!, { 0: { side: 'right', finger: 2 } }).match(/<fingering /g)?.length, 1)
+  const fingers: FingeringMap = { 0: { side: 'right', finger: 2 }, 1: { side: 'left', finger: 4 } }
+  const tied = readMusicXML(markedXML(s.notation!, fingers, false, {}), 'fingered ties')
+  assert.deepEqual(completeFingering(tied), fingers)
+  assert.deepEqual(choicesOf(simulateImported(tied, defaults, {}).result), fingers)
+})
+
+test('a complete import replays every written digit once without searching or creating extra pins', () => {
+  const study = readMusicXML(xml, 'study')
+  assert.equal(completeFingering(study), undefined)
+  const fingers: FingeringMap = Object.fromEntries(study.notes.map((n, i) => [n.id, {
+    side: n.staff === 2 ? 'left' : 'right',
+    finger: [5, 2, 1, 2, 3, 4, 5, 2, 5, 3, 2, 1][i],
+  }]))
+  const pins = { 3: fingers[3] }
+  const saved = readMusicXML(markedXML(study.notation!, fingers, false, pins), 'complete')
+  let replays = 0
+  const { result } = simulateImported(saved, defaults, {
+    progress(update) {
+      if ('stage' in update) assert.fail('Unexpected solver stage ' + update.stage)
+      if (update.detail.startsWith('Replaying physical key contacts')) replays++
+    },
+  })
+  assert.equal(replays, 1)
+  assert.equal(result.search.reference, true)
+  assert.deepEqual(choicesOf(result), fingers)
+  assert.deepEqual(result.score.notation!.pins, pins)
+  // An unrelated entry cannot fill the gap left by a missing attack.
+  delete saved.notation!.fingers[3]
+  saved.notation!.fingers[1000] = pins[3]
+  assert.equal(completeFingering(saved), undefined)
 })
 
 test('engraved MIDI restores performance timing across tied voices and changing tempo', () => {
@@ -229,7 +259,7 @@ test('grand staff hands are locked by default across clef changes, a single clef
   assert.equal(requiredHand(grand.notes[0], { ...defaults, lockStaffHands: false }), undefined)
   assert.equal(grand.notation!.staffHands[2], 'right')
   assert.equal(grand.notation!.staffHands[0], 'left')
-  assert.equal(grand.notation!.pins[2].side, 'right')
+  assert.equal(grand.notation!.fingers[2].side, 'right')
   const single = readMusicXML(
     `<score-partwise><part id="a"><measure number="1">
     <attributes><clef><sign>F</sign></clef></attributes>
@@ -257,19 +287,20 @@ test('a crossed pair follows the written staves even when the lower note is on t
 test('MusicXML keeps all printed digits but only explicit choices are pinned on reopening', () => {
   const score = readMusicXML(xml, 'study')
   const source = score.notation!
-  assert.deepEqual(source.pins, source.fingers)
+  assert.deepEqual(source.pins, {})
+  const { automatic, result } = simulateImported(score, defaults, {})
+  assert.equal(result, automatic)
   const marked: FingeringMap = { ...source.fingers, 3: { side: 'left', finger: 2 } }
   const pins: FingeringMap = { 3: marked[3] }
   const saved = markedXML(source, marked, false, pins)
   const savedScore = readMusicXML(saved, 'saved')
   const reopened = savedScore.notation!
-  assert.deepEqual(importedFingers(savedScore, defaults), pins)
   assert.deepEqual(reopened.fingers, marked)
   assert.deepEqual(reopened.pins, pins)
   assert.equal(reopened.staffHands[3], 'right')
   const free = readMusicXML(markedXML(reopened, marked, false, {}), 'released')
-  assert.deepEqual(importedFingers(free, defaults), {})
-  assert.deepEqual(importedFingers(free, { ...defaults, lockStaffHands: false }), marked)
+  const unlocked = simulateImported(free, { ...defaults, lockStaffHands: false }, {})
+  assert.equal(unlocked.result, unlocked.automatic)
   const released = free.notation!
   assert.deepEqual(released.pins, {})
   assert.deepEqual(released.fingers, marked)
@@ -277,7 +308,7 @@ test('MusicXML keeps all printed digits but only explicit choices are pinned on 
 
 test('partial constraints leave the other notes free in the main solve and every passage candidate', () => {
   const score = readMusicXML(xml, 'study')
-  const pins: FingeringMap = { ...score.notation!.pins, 3: { side: 'right', finger: 4 } }
+  const pins: FingeringMap = { ...score.notation!.fingers, 3: { side: 'right', finger: 4 } }
   const result = simulateFingering(score, defaults, pins)
   assert.ok(assess(result).possible)
   assert.equal(result.quality.pairs[3]?.finger, 4)

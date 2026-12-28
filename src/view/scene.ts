@@ -144,7 +144,12 @@ export function createScene(container: HTMLElement) {
   new ResizeObserver(resize).observe(container)
   resize()
   return {
-    load(data: Result) { cancelAnimationFrame(preview); result = data; t = 0; fit() },
+    load(data: Result, keepView = false) {
+      cancelAnimationFrame(preview)
+      result = data
+      t = 0
+      if (!keepView || !manual) fit()
+    },
     time(time: number, adjacent = false) {
       cancelAnimationFrame(preview)
       if (!adjacent || time === t) {

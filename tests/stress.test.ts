@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collisions, keyPenetrations, PALM, PARTS, segmentDistance, WRIST } from '../src/engine/collisions.ts'
-import { Keyboard } from '../src/engine/keyboard.ts'
+import { collisions, keyPenetrations, LEFT_FOREARM, PALM, PARTS, RIGHT_FOREARM, segmentDistance, WRIST } from '../src/engine/collisions.ts'
+import { Keyboard, keyFor, restingCompression } from '../src/engine/keyboard.ts'
 import { examples } from '../src/engine/examples.ts'
 import { lengths, neutral, neutralYaw, Rig, yawLimit } from '../src/engine/hand.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
@@ -44,6 +44,16 @@ test('capsules use finite segments, including parallel and zero-length links', (
   assert.equal(segmentDistance(a, b, point(5, 4), point(6, 4)), 5)
   assert.equal(segmentDistance(a, b, point(1, 0, 4), point(1, 0, 4)), 4)
   assert.equal(segmentDistance(a, a, point(-1, 2), point(4, 2)), 2)
+})
+
+test('clearance projection catches even a light displacement of an unplayed sharp', () => {
+  const key = keyFor(66)!
+  const z = key.front - 20
+  const p = point(key.x, key.top + 5 - restingCompression(key, z) - .005, z)
+  const body = { id: 3, a: p, b: p, r: 5 }
+  const displaced: number[] = []
+  keyPenetrations([body], depths, (_, k) => displaced.push(k.pitch), [.25, .25])
+  assert.deepEqual(displaced, [key.pitch])
 })
 
 test('right thumb side contact with D5 is detected even when its tip presses C5', () => {
@@ -160,6 +170,22 @@ test('inter-hand overlap is symmetric, consecutive frames group into intervals w
     assert.ok(valueAt(data, 'collision', i, a) > 0)
     if (gap === 0) assert.equal(valueAt(data, 'collision', i, PALM), 24)
   })
+})
+
+test('only the opposing forearm is recorded as a collision partner', () => {
+  for (const side of ['left', 'right'] as const) {
+    const pose = hand(side, 0)
+    const wrist = pose.chains[0].points[1]
+    const arm = { wrist, elbow: point(wrist.x, wrist.y, wrist.z + 250) }
+    const recorder = new StressRecorder(2, HZ, 1)
+    recorder.sample(0, [pose], depths, { [side]: arm })
+    recorder.sample(1, [pose], depths, { left: arm, right: arm })
+    const { overlaps } = recorder.data
+    assert.equal(overlaps.length, 1)
+    assert.equal(overlaps[0].first, 1)
+    assert.equal(overlaps[0].b, side === 'left' ? RIGHT_FOREARM : LEFT_FOREARM)
+    assert.ok(overlaps[0].mm > 20)
+  }
 })
 
 test('default two-hand scale has no penetration during hand changes', () => {

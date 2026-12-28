@@ -97,7 +97,7 @@ export function writeMidi(notes: Note[], commands: Pedals | PedalSpan[] = []): U
   const spans = Array.isArray(commands) ? { pedal: commands } : commands
   const ticks = (time: number) => Math.max(0, Math.round(1920 * time))
   const track: MidiEvent[] = [
-    { deltaTime: 0, type: 'trackName', text: 'Keyform' },
+    { deltaTime: 0, type: 'trackName', text: 'Guide Fingering' },
     { deltaTime: 0, type: 'setTempo', microsecondsPerBeat: 500000 },
   ]
   const events: { tick: number; event: MidiEvent }[] = notes.flatMap(n => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { assess, compareGrades } from '../src/engine/assessment.ts'
 import { action, contactStability, edgeMargin, strikeForce } from '../src/engine/contact.ts'
 import { keyFor, SHARP_FRONT } from '../src/engine/keyboard.ts'
-import { compare, simulate, solve, planningSettings, HZ } from '../src/engine/simulate.ts'
+import { compare, simulate, solve, planningSettings, HZ, type ProgressUpdate } from '../src/engine/simulate.ts'
 import { plan } from '../src/engine/planner.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
 import { rows, asCsv } from '../src/engine/report.ts'
@@ -19,12 +19,19 @@ test('short excerpts compare opening-finger alternatives and retain explicit pin
     pitch, start: i * .181818, end: (i + 1) * .181818, velocity: 75,
   })))
   excerpt.notes = excerpt.notes.map(n => ({ ...n, staff: 2 }))
-  const steps: string[] = []
-  const result = solve(excerpt, defaults, undefined, step => steps.push(step))
-  const opening = steps.indexOf('Checking opening-finger alternatives')
+  const updates: ProgressUpdate[] = []
+  const result = solve(excerpt, defaults, undefined, update => updates.push(update))
+  const opening = updates.findIndex(u => 'detail' in u && u.detail === 'Planning a different opening finger')
   assert.ok(opening >= 0)
-  assert.ok(steps.slice(opening + 1).some(step => step.startsWith('Evaluating alternative fingering')))
-  assert.deepEqual(result.solution.assignments.map(n => n.finger), [4, 3, 1, 2])
+  assert.ok(updates.slice(opening + 1).some(u => 'stage' in u && u.stage === 'alternatives' && u.iteration))
+  // The thumb now lands farther inside the key. Compare the direct
+  // descent in finger numbers with the former thumb crossing.
+  assert.deepEqual(result.solution.assignments.map(n => n.finger), [4, 3, 2, 1])
+  const crossing = solve(excerpt, defaults, Object.fromEntries(
+    [4, 3, 1, 2].map((finger, i) => [i, { side: 'left' as const, finger }]),
+  ))
+  assert.ok(result.legatoPenalty <= crossing.legatoPenalty)
+  assert.ok(compareGrades(assess(result), assess(crossing)) < 0)
   assert.equal(result.quality.matched, 4)
   assert.equal(result.quality.extra.length, 0)
   const pinned = solve(excerpt, defaults, { 0: { side: 'left', finger: 5 } })

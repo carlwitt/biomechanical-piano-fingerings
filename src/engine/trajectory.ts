@@ -1,7 +1,7 @@
 import { bodiesFor, nearPairs, palmLines, palmPoint, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, limits, padRadius, rad, Rig, vector } from './hand.ts'
-import { travelAt, betweenSharps, SHARP_FLAT_FRONT } from './keyboard.ts'
+import { travelAt, betweenSharps, FRONT_MARGIN, SHARP_FLAT_FRONT, SHARP_FRONT } from './keyboard.ts'
 import { upper } from './myo-upper.ts'
 import { closest, priorAt, targetAt, RATE, PRE } from './motion.ts'
 import type { Gesture, HandMotion, HandPose } from './motion.ts'
@@ -144,15 +144,18 @@ export class Projector {
         continue
       }
       const { key } = g
+      // Uncurl the distal joint when reaching over the other hand would
+      // otherwise put the nail below the pad. Refit the tip on each pass.
+      const uncurl = m.coordinated && i ? clamp(.013 * (p.z - rig.points[i][2].z + 2), 0, .08) : g.position === 'over' && i ? clamp(.005 * (p.z - rig.points[i][2].z + 1), 0, .08) : 0
       const { y } = targetAt(g, t, p.z)
-      const xMargin = g.deep ? 0.15 : key.black ? 1 : 2.8
-      const x = targetX(g) - p.x
+      const xMargin = g.deep ? 0.15 : key.black ? 1 : m.coordinated ? 1.5 : 2.8
+      const x = (m.coordinated && g.deep ? (key.tailLeft+key.tailRight)/2 : targetX(g)) - p.x
       const z = g.contactZ ?? clamp(
         p.z,
         key.black || g.deep ? -135 : -35,
-        key.black ? SHARP_CONTACT_FRONT : g.deep ? -71 : i === 0 ? -0.5 : -3,
+        key.black ? SHARP_CONTACT_FRONT : g.deep ? -71 : -FRONT_MARGIN,
       )
-      const center = g.contactZ ?? (i === 0 ? (key.black ? SHARP_FLAT_FRONT : -0.8) : key.black || g.deep ? -86 : -30)
+      const center = g.contactZ ?? (i === 0 ? (key.black ? SHARP_FLAT_FRONT : -FRONT_MARGIN) : key.black || g.deep ? -86 : -30)
       this.aim(
         i,
         p,
@@ -161,6 +164,8 @@ export class Projector {
         z - p.z + (i === 0 ? 0.29 : 0.01) * (center - z),
         strength * weight,
       )
+      q[9 + 4 * i] -= uncurl
+      if(m.coordinated && i===3 && !closest(m.tracks[4],t)?.key.black) q[23]=Math.min(q[23],q[19]-.03)
       constrain(q, m.scale)
     }
     rig.evaluate(q)
@@ -322,6 +327,7 @@ export function optimize(motions: HandMotion[], duration: number, inertiaScale =
   }
   for (const s of solvers) {
     alignContacts(s)
+    if (s.motion.coordinated) polish(s)
     fitSpread(s)
   }
 }
@@ -347,10 +353,10 @@ function alignContacts(s: Projector) {
         const key = g.key
         rig.root(q)
         const p = rig.digit(q, i)
-        const x = targetX(g) - p.x
+        const x = (m.coordinated && g.deep ? (key.tailLeft+key.tailRight)/2 : targetX(g)) - p.x
         const margin = g.deep ? 0.3 : key.black ? 3.7 : i === 0 ? 2.1 : 6.5
         const dx = x - clamp(x, -margin, margin)
-        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -141 : -39, key.black ? SHARP_CONTACT_FRONT : g.deep ? -64 : -3)) - p.z
+        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -141 : -39, key.black ? SHARP_CONTACT_FRONT : g.deep ? -64 : -FRONT_MARGIN)) - p.z
         const dy = targetAt(g, t, p.z).y - p.y
         error = Math.max(error, weight * Math.max(Math.abs(dx), Math.abs(dz)))
         if (n === 0 && error < 0.15) continue
@@ -405,17 +411,21 @@ function spreadPose(s: Projector, goals: Gesture[]) {
         // Keep idle fingers loosely curled instead of pushing them to
         // their abduction limits to clear the black keys.
         const k = 6 + 4 * i
-        s.force[k + 1] -= 50 * (q[k + 1] - (3 - i) * .1)
+        const yaw = i === 3 ? .01 : (3 - i) * .1
+        s.force[k + 1] -= 100 * (q[k + 1] - yaw)
         s.force[k + 2] -= 35 * (q[k + 2] - .65)
         s.force[k + 3] -= 35 * (q[k + 3] - .24)
         continue
       }
-      const margin = i === 4 ? 2.8 : .3
+      const margin = i === 4 ? 3.5 : .3
       const dx = bound(b.x, g.key.x - margin, g.key.x + margin)
       const dy = g.surface - spreadDepth * travelAt(g.key, b.z) - b.y
-      const dz = bound(b.z, i ? -46 : -1.5, -.6)
+      // Allow the longer fingers to reach toward the sharps while
+      // keeping the thumb on the supported part of the key.
+      const dz = i ? bound(b.z, SHARP_FRONT + 5, -3) : bound(b.z, -FRONT_MARGIN - .9, -FRONT_MARGIN)
       s.direction(body, 1, dx, dy, dz, false)
-      s.direction(body, 0, 0, Math.max(0, (i ? 11 : 8) * scale - a.y), 0, false)
+      // The thumb joint must clear the adjacent natural as the pad moves inward.
+      s.direction(body, 0, 0, Math.max(0, (i ? 11 : 11.5) * scale - a.y), 0, false)
       if (i) {
         const curl = Math.min(0, a.z - b.z)
         s.direction(body, 1, 0, 0, curl, false)
@@ -424,8 +434,10 @@ function spreadPose(s: Projector, goals: Gesture[]) {
         s.force[joint] -= 150 * Math.max(0, q[joint] - q[joint - 1] * .9)
       }
     }
-    // Let the forearm roll while keeping lateral wrist deviation small.
-    s.force[4] -= 40 * q[4]
+    // Prefer a straight wrist. Let the forearm roll more freely than
+    // the wrist bends sideways as the fingertips find support.
+    s.force[3] -= 10 * q[3]
+    s.force[4] -= 320 * q[4]
     for (let k = 0; k < DOF; k++) {
       const gain = k < 3 ? .045 : k < 6 || k === 26 ? .000002 : .00002
       velocity[k] = .93 * velocity[k] + gain * s.force[k]
@@ -450,6 +462,7 @@ function fitSpread(s: Projector) {
     if (overlap) continue
     s.q = priorAt(m, thumb.note.start)
     const pose = spreadPose(s, goals)
+    const thumbZ = s.rig.evaluate(pose).points[0][3].z
     m.spread = true
     const start = Math.max(0, Math.floor((thumb.contact - .2) * RATE) + PRE)
     const end = Math.min(m.controls.length, Math.ceil((thumb.lift + .2) * RATE) + PRE)
@@ -460,7 +473,55 @@ function fitSpread(s: Projector) {
       if (!weight) continue
       const row = m.controls[i]
       for (let k = 0; k < DOF; k++) row[k] += weight * (pose[k] - row[k])
-      row[1] += weight * (targetAt(thumb, time, -1).y - thumb.surface + spreadDepth * travelAt(thumb.key, -1))
+      row[1] += weight * (targetAt(thumb, time, thumbZ).y - thumb.surface + spreadDepth * travelAt(thumb.key, thumbZ))
+    }
+  }
+}
+
+function polish(s:Projector) {
+  const { motion: m, rig } = s
+  for (let k = 0; k < m.controls.length; k++) {
+    const t = (k - PRE) / RATE, q = (s.q = m.controls[k])
+    const goals = m.tracks.map((track) => closest(track, t))
+    for (let n = 0; n < 32; n++) {
+      let error = 0
+      for (let j = 0; j < 5; j++) {
+        const i = n % 2 ? 4 - j : j, g = goals[i]
+        const dt = g ? Math.max(g.contact - t, t - g.lift, 0) : 1
+        rig.root(q)
+        const p = rig.digit(q, i)
+        if(dt>=.036){
+          const dy=padRadius(i+1,m.scale)+15-p.y
+          if(dy>0){
+            s.force.fill(0)
+            s.direction(s.bodies[3*i+2],1,0,1,0,true)
+            s.freeDirections()
+            s.apply(.7*dy/(.05+s.norm()))
+            constrain(q,m.scale)
+          }
+          continue
+        }
+        const weight = 1 - smooth(dt / 0.036)
+        const key = g.key
+        const x = (g.deep ? (key.tailLeft+key.tailRight)/2 : targetX(g)) - p.x
+        const margin = g.deep ? .03 : key.black ? 2 : 2.8
+        const dx = x - clamp(x, -margin, margin)
+        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -135 : -44, key.black ? SHARP_CONTACT_FRONT : g.deep ? -70 : -FRONT_MARGIN)) - p.z
+        const dy = targetAt(g, t, p.z).y - p.y
+        const curl = i ? Math.max(0,p.z-rig.points[i][2].z+1) : 0
+        error = Math.max(error, weight * Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz),curl))
+        s.aim(i, p, dx, dy, dz, 0.8 * weight)
+        if(curl) {
+          s.force.fill(0)
+          s.direction(s.bodies[3*i+2],1,0,0,-1,true)
+          s.direction(s.bodies[3*i+2],0,0,0,1,true)
+          s.freeDirections()
+          s.apply(.65*weight*curl/(.01+s.norm()))
+        }
+        if(i===3 && (!goals[4]||goals[4].contact>t+.03||goals[4].lift<t-.03))q[23]=Math.min(q[23],q[19]-.03)
+        constrain(q, m.scale)
+      }
+      if(error<.08)break
     }
   }
 }
