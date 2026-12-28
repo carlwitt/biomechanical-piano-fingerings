@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
@@ -11,6 +12,16 @@ const licenses = ['opensheetmusicdisplay/LICENSE', 'opensheetmusicdisplay/build/
     readFileSync('research/LICENSE-MyoSim', 'utf8'))
   .join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
+// Identify the source of a build: package version, commit date and commit.
+// Uncommitted changes to tracked files mark the build as modified.
+const git = (args: string) => {
+  try { return execSync('git ' + args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' }
+}
+const commit = git('rev-parse --short HEAD')
+const buildInfo = ['Version ' + JSON.parse(readFileSync('package.json', 'utf8')).version,
+  git('log -1 --format=%cs') || new Date().toISOString().slice(0, 10),
+  commit ? commit + (git('status --porcelain --untracked-files=no') ? ' (modified)' : '') : 'unknown commit'].join(' · ')
+
 export default defineConfig({
   // Keep Emscripten's new URL("mujoco.wasm", import.meta.url) relative to
   // the package in development and inside the single inline worker in builds.
@@ -18,8 +29,11 @@ export default defineConfig({
   worker: { rollupOptions: { output: { inlineDynamicImports: true } } },
   plugins: [viteSingleFile(), {
     name: 'bundle-notices',
-    transformIndexHtml() {
-      return [{ tag: 'template', attrs: { id: 'licenses' }, children: licenses, injectTo: 'body' }]
+    transformIndexHtml(html) {
+      return {
+        html: html.replace('%BUILD_INFO%', buildInfo),
+        tags: [{ tag: 'template', attrs: { id: 'licenses' }, children: licenses, injectTo: 'body' }],
+      }
     },
   }],
   build: { target: 'es2022', reportCompressedSize: false },

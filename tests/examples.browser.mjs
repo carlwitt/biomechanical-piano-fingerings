@@ -13,6 +13,9 @@ try {
   const repo = page.getByRole('link', { name: 'GitHub repository' })
   assert.equal(await repo.getAttribute('href'), 'https://github.com/carlwitt/biomechanical-piano-fingerings')
   assert.ok(await repo.locator('svg').isVisible())
+  await page.locator('#help').click()
+  assert.match(await page.innerText('#build-info'), /^Version \d+\.\d+\.\d+ · \d{4}-\d{2}-\d{2} · [0-9a-f]{7,}( \(modified\))?$/)
+  await page.locator('#help-dialog [data-close]').click()
   for (const [side, digits] of [['right', '12312341231234543213214321321'], ['left', '54321321432132123123412312345']]) {
     if (side === 'left') {
       await page.setViewportSize({ width: 390, height: 844 })

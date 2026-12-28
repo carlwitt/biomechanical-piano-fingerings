@@ -47,7 +47,7 @@ header, .brand, .header-end, .tools, .tool-group, .legend, .legend span, .hint, 
 .play-controls, .sound, .clock, footer, .dialog-title, .dialog-actions { display: flex; align-items: center }
 header { height: 68px; padding: 0 var(--inset); gap: 22px; background: #131519; border-bottom: 1px solid #2a2e36; z-index: 3; flex: none }
 .brand { gap: 9px; font-size: 22px; font-weight: 690; letter-spacing: -.95px; line-height: 1 }
-.brand img { width: 32px; height: 32px }
+.brand img { width: 64px; height: 64px }
 header .divider { height: 25px }
 .header-end { margin-left: auto; gap: 10px }
 .header-end .icon { color: var(--sub) }
@@ -611,6 +611,7 @@ body.expanded .sound { margin-left: auto }
 .browse-top { padding:18px 0 15px }
 .browse-top h2 { font-size:19px; margin:0 0 2px; letter-spacing:-.4px }
 #piece-details, #browse-tip, #range-info { font-size:12px; color:var(--sub); font-variant-numeric:tabular-nums }
+#build-info { display:block; margin-top:3px; font-size:12px; color:var(--sub); font-variant-numeric:tabular-nums }
 .browse-nav, .browse-actions { background:#191c22; padding:10px 16px; border:1px solid var(--line); font-size:12px; color:var(--sub); flex-wrap:wrap }
 .browse-nav { margin-top:14px; border-radius:12px 12px 0 0 }
 .browse-actions { padding:14px 18px; border-radius:0 0 12px 12px; margin-bottom:18px; gap:16px }
