@@ -1,6 +1,6 @@
 import { clamp, distance, sign } from './types.ts'
 import type { Point, Side, Wrist } from './types.ts'
-import { travelAt } from './keyboard.ts'
+import { SHARP_FLAT_FRONT, travelAt } from './keyboard.ts'
 import type { Key } from './keyboard.ts'
 
 // A cheap coupled-link reach estimate for ranking beam-search proposals.
@@ -94,7 +94,7 @@ export function pressTarget(w: Wrist, side: Side, f: number, k: Key, scale: numb
   const run = Math.sqrt(Math.max((24 * scale) ** 2, ideal * ideal - lateral * lateral - drop * drop))
   const yawLimit = anatomy[f - 1][lateral * sign(side) < 0 ? 8 : 9]
   const minRun = Math.abs(lateral / Math.tan(yawLimit * rad))
-  const z = clamp(root.z - Math.max(minRun, run), k.black || w.z < -15 ? -115 : -43, k.black ? -65 : -11)
+  const z = clamp(root.z - Math.max(minRun, run), k.black || w.z < -15 ? -115 : -43, k.black ? SHARP_FLAT_FRONT : -11)
   const contactX = !k.black && z <= -55 ? clamp(x, k.tailLeft + 3, k.tailRight - 3) : x
   return { x: contactX, y: k.top + radius - travelAt(k, z), z }
 }

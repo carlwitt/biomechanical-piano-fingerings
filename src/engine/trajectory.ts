@@ -1,11 +1,15 @@
 import { bodiesFor, nearPairs, palmLines, palmPoint, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, limits, padRadius, rad, Rig, vector } from './hand.ts'
+import { SHARP_FLAT_FRONT } from './keyboard.ts'
 import { upper } from './myo-upper.ts'
 import { closest, priorAt, targetAt, RATE, PRE } from './motion.ts'
 import type { Gesture, HandMotion, HandPose } from './motion.ts'
 import { clamp, smooth } from './types.ts'
 import type { Point } from './types.ts'
+
+// Leave room for forward pad drift during a strike near the bevel.
+const SHARP_CONTACT_FRONT = SHARP_FLAT_FRONT - 4
 
 // In the narrow tail of a natural, bias the pad away from the adjacent
 // raised key so its rounded side also clears the key edge.
@@ -143,9 +147,9 @@ export class Projector {
       const z = g.contactZ ?? clamp(
         p.z,
         key.black || g.deep ? -135 : -35,
-        key.black ? -63 : g.deep ? -71 : i === 0 ? -0.5 : -3,
+        key.black ? SHARP_CONTACT_FRONT : g.deep ? -71 : i === 0 ? -0.5 : -3,
       )
-      const center = g.contactZ ?? (i === 0 ? (key.black ? -65 : -0.8) : key.black || g.deep ? -86 : -30)
+      const center = g.contactZ ?? (i === 0 ? (key.black ? SHARP_FLAT_FRONT : -0.8) : key.black || g.deep ? -86 : -30)
       this.aim(
         i,
         p,
@@ -340,7 +344,7 @@ function alignContacts(s: Projector) {
         const x = targetX(g) - p.x
         const margin = g.deep ? 0.3 : key.black ? 3.7 : i === 0 ? 2.1 : 6.5
         const dx = x - clamp(x, -margin, margin)
-        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -141 : -39, key.black ? -60 : g.deep ? -64 : -3)) - p.z
+        const dz = (g.contactZ ?? clamp(p.z, key.black || g.deep ? -141 : -39, key.black ? SHARP_CONTACT_FRONT : g.deep ? -64 : -3)) - p.z
         const dy = targetAt(g, t, p.z).y - p.y
         error = Math.max(error, weight * Math.max(Math.abs(dx), Math.abs(dz)))
         if (n === 0 && error < 0.15) continue

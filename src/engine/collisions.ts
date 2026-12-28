@@ -1,5 +1,5 @@
 import { linkRadius, PARTS, vector } from './hand.ts'
-import { capsuleContacts, travelAt, type Key, type KeyBody } from './keyboard.ts'
+import { capsuleContacts, surfaceHeightAt, travelAt, type Key, type KeyBody } from './keyboard.ts'
 import type { HandPose } from './motion.ts'
 import { clamp, sign } from './types.ts'
 import type { Point } from './types.ts'
@@ -160,7 +160,7 @@ export function keyPenetrations(
 ) {
   for (const body of bodies) {
     capsuleContacts(body.a, body.b, body.r, (key, t, bottom, z) => {
-      const mm = key.top - depths[key.pitch - 21] * travelAt(key, z) - bottom
+      const mm = surfaceHeightAt(key, z) - depths[key.pitch - 21] * travelAt(key, z) - bottom
       if (mm > 0.01) record(body, key, t, mm)
     })
   }

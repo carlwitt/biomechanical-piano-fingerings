@@ -6,13 +6,42 @@ import type { Point, Strike, Side } from './types.ts'
 export const WIDTH = 23.5
 export const GAP = .95
 export const LENGTH = 150
-export const SHARP_WIDTH = 12.5
+export const SHARP_WIDTH = 11.5
 export const SHARP_FRONT = -55
+export const SHARP_FLAT_FRONT = SHARP_FRONT - 10
+const SHARP_TOP = 12
 export const PIVOT = -245
 export const ON = .68
 export const OFF = .30
 export const RELEASE = .020
 export const strokeTime = (velocity: number) => .065 - .0004 * velocity
+
+// The mesh and contact solver use the same longitudinal profile. The front
+// bevel has an 8.5 mm straight run and a tangent arc over the remaining 1.5 mm.
+function makeSharpProfile() {
+  const run = SHARP_FRONT - SHARP_FLAT_FRONT, straight = 8.5, arcSteps = 8
+  let lo = 0, hi = Math.PI / 2
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2
+    if (straight * Math.tan(mid) + (run - straight) * Math.tan(mid / 2) < SHARP_TOP) lo = mid
+    else hi = mid
+  }
+  const radius = (run - straight) / Math.sin(lo)
+  const profile = [{ z: -LENGTH, h: SHARP_TOP, ny: 1, nz: 0 }]
+  for (let i = 0; i <= arcSteps; i++) {
+    const a = lo * i / arcSteps
+    profile.push({ z: SHARP_FLAT_FRONT + radius * Math.sin(a),
+      h: SHARP_TOP + radius * (Math.cos(a) - 1), ny: Math.cos(a), nz: Math.sin(a) })
+  }
+  profile.push({ z: SHARP_FRONT, h: 0, ny: Math.cos(lo), nz: Math.sin(lo) })
+  return profile
+}
+
+export const sharpProfile = makeSharpProfile()
+const sharpSpans = sharpProfile.slice(1).map(({ z, h }, i) => {
+  const back = sharpProfile[i]
+  return { back: back.z, front: z, height: back.h, slope: (h - back.h) / (z - back.z) }
+})
 
 export interface Key {
   pitch: number
@@ -34,7 +63,7 @@ function makeKeys(): Key[] {
     const width = black ? SHARP_WIDTH : WIDTH - GAP
     const x = (white - 26) * WIDTH + (black ? offsets[pitch % 12] : WIDTH / 2)
     if (!black) white++
-    return { pitch, black, x, width, top: black ? 12 : 0, front: black ? SHARP_FRONT : 0,
+    return { pitch, black, x, width, top: black ? SHARP_TOP : 0, front: black ? SHARP_FRONT : 0,
       dip: black ? 8 : 10, tailLeft: x - width / 2, tailRight: x + width / 2 }
   })
   for (let i = 0; i < keys.length; i++) {
@@ -51,6 +80,12 @@ export const keyFor = (pitch: number) => keys[pitch - 21] as Key | undefined
 const whites = keys.filter(k => !k.black)
 export const travelAt = (k: Key, z: number) => k.dip * (z - PIVOT) / (k.front - PIVOT)
 
+export function surfaceHeightAt(key: Key, z: number) {
+  if (!key.black || z <= sharpSpans[0].front) return key.top
+  const span = sharpSpans.find(({ front }) => z <= front)
+  return span ? span.height + span.slope * (z - span.back) : 0
+}
+
 export function surfaceAt(x: number, z: number) {
   if (z > 0 || z < -LENGTH) return
   const white = whites[Math.floor(x / WIDTH + 26)]
@@ -64,28 +99,28 @@ export function surfaceAt(x: number, z: number) {
   } else if (Math.abs(white.x - x) <= white.width / 2) return white
 }
 
-// Lowest point of a swept sphere over each key footprint, including the
-// sides of a slanted phalanx. Split at rectangle edges so the squared
-// horizontal distance is quadratic on each interval.
+// Deepest vertical overlap of a swept sphere with each key's top.
 export function capsuleContacts(a: Point, b: Point, radius: number,
-  visit: (key: Key, u: number, bottom: number, z: number, x: number) => void) {
+  visit: (key: Key, u: number, bottom: number, z: number, x: number) => void, clearance = 0) {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
   const minX = Math.min(a.x, b.x) - radius, maxX = Math.max(a.x, b.x) + radius
   const minZ = Math.min(a.z, b.z) - radius, maxZ = Math.max(a.z, b.z) + radius
   const minY = Math.min(a.y, b.y) - radius
-  if (minY >= 12 || minZ > 0 || maxZ < -LENGTH) return
+  if (minY >= SHARP_TOP + clearance || minZ > 0 || maxZ < -LENGTH) return
   for (const key of keys) {
-    if (minY >= key.top || maxX < key.x - key.width / 2 || minX > key.x + key.width / 2) continue
-    let bottom = Infinity, at = 0, contactZ = 0, contactX = 0
-    const rectangles = key.black
-      ? [[key.tailLeft, key.tailRight, -LENGTH, SHARP_FRONT]]
-      : [[key.x - key.width / 2, key.x + key.width / 2, SHARP_FRONT, 0],
-        [key.tailLeft, key.tailRight, -LENGTH, SHARP_FRONT]]
-    for (const [left, right, back, front] of rectangles) {
-      if (maxX < left || minX > right || maxZ < back || minZ > front) continue
+    if (minY >= key.top + clearance || maxX < key.x - key.width / 2 || minX > key.x + key.width / 2) continue
+    let overlap = -clearance, bottom = 0, at = 0, contactZ = 0, contactX = 0
+    function scan(left: number, right: number, back: number, front: number, height: number, slope = 0) {
+      if (minY >= height + clearance || maxX < left || minX > right || maxZ < back || minZ > front) return
+      // On a slope, first find the contact on the plane with unrestricted z.
+      // Scan the seams separately for contacts constrained to a span edge.
+      const verticalScale = Math.hypot(1, slope)
+      const rate = (dy - slope * dz) / verticalScale
       const cuts = [0, 1]
-      for (const t of [(left - a.x) / dx, (right - a.x) / dx,
-        (back - a.z) / dz, (front - a.z) / dz]) {
+      for (const t of [(left - a.x) / dx, (right - a.x) / dx]) {
+        if (t > 0 && t < 1) cuts.push(t)
+      }
+      if (!slope) for (const t of [(back - a.z) / dz, (front - a.z) / dz]) {
         if (t > 0 && t < 1) cuts.push(t)
       }
       cuts.sort((x, y) => x - y)
@@ -93,15 +128,15 @@ export function capsuleContacts(a: Point, b: Point, radius: number,
         const lo = cuts[j - 1], hi = cuts[j], mid = (lo + hi) / 2
         const x = a.x + dx * mid, z = a.z + dz * mid
         const ax = x < left || x > right ? dx : 0
-        const az = z < back || z > front ? dz : 0
+        const az = !slope && (z < back || z > front) ? dz : 0
         const bx = x < left ? a.x - left : x > right ? a.x - right : 0
-        const bz = z < back ? a.z - back : z > front ? a.z - front : 0
+        const bz = slope ? 0 : z < back ? a.z - back : z > front ? a.z - front : 0
         const A = ax * ax + az * az, B = ax * bx + az * bz
         const C = bx * bx + bz * bz
         let u: number
         if (A < 1e-12) {
           if (C > radius * radius) continue
-          u = dy < 0 ? hi : lo
+          u = rate < 0 ? hi : lo
         } else {
           const center = -B / A
           const height = radius * radius - C + B * B / A
@@ -109,19 +144,34 @@ export function capsuleContacts(a: Point, b: Point, radius: number,
           const reach = Math.sqrt(height / A)
           const start = Math.max(lo, center - reach), end = Math.min(hi, center + reach)
           if (start > end) continue
-          u = clamp(center - dy * Math.sqrt(height / (A * (A + dy * dy))), start, end)
+          u = clamp(center - rate * Math.sqrt(height / (A * (A + rate * rate))), start, end)
         }
         const px = ax * u + bx, pz = az * u + bz
-        const y = a.y + dy * u - Math.sqrt(Math.max(0, radius * radius - px * px - pz * pz))
-        if (y < bottom) {
+        const reach = Math.sqrt(Math.max(0, radius * radius - px * px - pz * pz))
+        const centerZ = a.z + dz * u
+        const zAt = slope ? centerZ + slope * reach / verticalScale : clamp(centerZ, back, front)
+        if (zAt < back || zAt > front) continue
+        const y = a.y + dy * u - reach / verticalScale
+        const penetration = height + slope * (zAt - back) - y
+        if (penetration > overlap) {
+          overlap = penetration
           bottom = y
           at = u
           contactX = clamp(a.x + dx * u, left, right)
-          contactZ = clamp(a.z + dz * u, back, front)
+          contactZ = zAt
         }
       }
     }
-    if (bottom < key.top) visit(key, at, bottom, contactZ, contactX)
+    if (key.black) {
+      for (const { back, front, height, slope } of sharpSpans) {
+        scan(key.tailLeft, key.tailRight, back, front, height, slope)
+        if (slope) scan(key.tailLeft, key.tailRight, front, front, height + slope * (front - back))
+      }
+    } else {
+      scan(key.x - key.width / 2, key.x + key.width / 2, SHARP_FRONT, 0, key.top)
+      scan(key.tailLeft, key.tailRight, -LENGTH, SHARP_FRONT, key.top)
+    }
+    if (overlap > -clearance) visit(key, at, bottom, contactZ, contactX)
   }
 }
 
@@ -144,11 +194,11 @@ export class Keyboard {
     this.requests.fill(0)
     for (const pad of pads) {
       const { x, y, z } = pad.point
-      if (y - pad.radius > 12) continue
+      if (y - pad.radius > SHARP_TOP) continue
       const k = surfaceAt(x, z)
       if (!k) continue
       const i = k.pitch - 21
-      const fraction = (k.top + pad.radius - y) / travelAt(k, z)
+      const fraction = (surfaceHeightAt(k, z) + pad.radius - y) / travelAt(k, z)
       if (fraction > this.requests[i]) {
         this.requests[i] = Math.min(fraction, 1)
         this.pads[i] = pad
@@ -157,7 +207,7 @@ export class Keyboard {
     for (const body of bodies) {
       capsuleContacts(body.a, body.b, body.r, (key, _, bottom, z, x) => {
         const i = key.pitch - 21
-        const fraction = Math.min(1, (key.top - bottom) / travelAt(key, z))
+        const fraction = Math.min(1, (surfaceHeightAt(key, z) - bottom) / travelAt(key, z))
         if (fraction > this.requests[i]) {
           this.requests[i] = fraction
           this.pads[i] = { side: body.side, finger: body.finger, point: { x, y: bottom, z }, radius: body.r }

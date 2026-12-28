@@ -1,7 +1,7 @@
 import { keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, padRadius } from './hand.ts'
-import { ON, surfaceAt, type Key } from './keyboard.ts'
+import { ON, surfaceAt, surfaceHeightAt, type Key } from './keyboard.ts'
 import { HZ, closest, poseAt, type HandMotion } from './motion.ts'
 import { palmCenter } from './stress.ts'
 import { constrain, Projector } from './trajectory.ts'
@@ -137,7 +137,7 @@ export function refine(motions: HandMotion[], frames: number) {
         const bottom = p.y - padRadius(j + 1, path.rig.scale)
         if (bottom >= 12) continue
         const k = surfaceAt(p.x, p.z)
-        if (!k || k.top <= bottom) continue
+        if (!k || surfaceHeightAt(k, p.z) <= bottom) continue
         const g = closest(path.motion.tracks[j], t)
         if (!g || g.key.pitch !== k.pitch || t < g.contact - 0.006 || t > g.lift + 0.006) continue
         const id = k.pitch - 21

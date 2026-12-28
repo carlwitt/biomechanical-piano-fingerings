@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { bodyAt, type Body } from '../engine/upper-body.ts'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { keys, LENGTH, PIVOT, SHARP_FRONT, WIDTH } from '../engine/keyboard.ts'
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { keys, LENGTH, PIVOT, SHARP_FRONT, sharpProfile, SHARP_WIDTH, WIDTH } from '../engine/keyboard.ts'
 import type { Key } from '../engine/keyboard.ts'
 import { lengths } from '../engine/hand.ts'
 import { bodiesFor, palmLines, radius } from '../engine/collisions.ts'
@@ -30,25 +31,124 @@ function box(parent: T.Object3D, mat: T.Material, size: number[], center: number
     new T.BoxGeometry(...size), mat, ...center)
 }
 
+// The top plate of a white key: 1.5 mm thick, overhanging the key front by 1 mm,
+// with a 1 mm radius on its left and right top edges and front corners and a
+// 0.4 mm radius on the front top edge. It sits 0.02 mm proud of the body and
+// 0.02 mm narrower, to avoid coplanar faces. The bottom and back are hidden.
+function lip(wallHalf: number) {
+  const overhang = 1, thickness = 1.5, round = 1, nose = .4, top = .02
+  const bottom = top - thickness, front = overhang - .02, back = -3.8
+  const arcSteps = 12, cornerSteps = 6
+  const rings = [{ z: back, inset: 0, drop: 0 }]
+  for (let i = 0; i <= arcSteps; i++) {
+    const a = Math.PI / 2 * i / arcSteps
+    const dz = round * (1 - Math.sin(a))
+    rings.push({ z: front - dz, inset: round * (1 - Math.cos(a)),
+      drop: dz < nose ? nose - Math.sqrt(nose * nose - (nose - dz) ** 2) : 0 })
+  }
+  const outline = (inset: number, drop: number) => {
+    const w = wallHalf - inset, h = top - drop
+    const points = [[-w, bottom]]
+    for (const [sign, from] of [[-1, Math.PI], [1, Math.PI / 2]])
+      for (let k = 0; k <= cornerSteps; k++) {
+        const a = from - Math.PI / 2 * k / cornerSteps
+        points.push([sign * (w - round) + round * Math.cos(a), h - round + round * Math.sin(a)])
+      }
+    points.push([w, bottom])
+    return points
+  }
+  const n = outline(0, 0).length
+  const position: number[] = [], index: number[] = []
+  for (const { z, inset, drop } of rings)
+    for (const [x, y] of outline(inset, drop)) position.push(x, y, z)
+  for (let m = 0; m < rings.length - 1; m++)
+    for (let j = 0; j < n - 1; j++) {
+      const a = m * n + j, b = a + 1, d = a + n, c = d + 1
+      index.push(a, d, b, b, d, c)
+    }
+  const skin = new T.BufferGeometry()
+  skin.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+  skin.setIndex(index)
+  skin.computeVertexNormals()
+  const last = rings[rings.length - 1]
+  const cap = new T.BufferGeometry()
+  cap.setAttribute('position', new T.Float32BufferAttribute(
+    outline(last.inset, last.drop).flatMap(([x, y]) => [x, y, last.z]), 3))
+  cap.setAttribute('normal', new T.Float32BufferAttribute(Array.from({ length: n }, () => [0, 0, 1]).flat(), 3))
+  cap.setIndex(Array.from({ length: n - 2 }, (_, j) => [0, j + 2, j + 1]).flat())
+  return mergeGeometries([skin.toNonIndexed(), cap.toNonIndexed()])
+}
+
 // The white key tail fits between the neighboring sharps, so that
 // pressing a black key actually lowers it into a slot in the key bed.
+// The extrusion bevel gives the top edges a 1 mm radius and grows the outline
+// by 1 mm, which the outline compensates for. The contact model ignores the
+// bevel and the lip.
 function natural(k: Key) {
-  const half = k.width / 2 - .38
-  const l = k.tailLeft - k.x + .38
-  const r = k.tailRight - k.x - .38
+  const round = 1, thickness = 15.9
+  const half = k.width / 2 - round
+  const l = k.tailLeft - k.x + round
+  const r = k.tailRight - k.x - round
+  const front = .02 + round, shoulder = -SHARP_FRONT - 1.02 - round, back = LENGTH + .38 - round
   const outline = new T.Shape()
-  outline.moveTo(-half, .4)
-  outline.lineTo(half, .4)
-  outline.lineTo(half, -SHARP_FRONT - 1.4)
-  if (half - r > .1) outline.lineTo(r, -SHARP_FRONT - 1.4)
-  outline.lineTo(r, LENGTH)
-  outline.lineTo(l, LENGTH)
-  outline.lineTo(l, -SHARP_FRONT - 1.4)
-  if (l + half > .1) outline.lineTo(-half, -SHARP_FRONT - 1.4)
+  outline.moveTo(-half, front)
+  outline.lineTo(half, front)
+  outline.lineTo(half, shoulder)
+  if (half - r > .1) outline.lineTo(r, shoulder)
+  outline.lineTo(r, back)
+  outline.lineTo(l, back)
+  outline.lineTo(l, shoulder)
+  if (l + half > .1) outline.lineTo(-half, shoulder)
   outline.closePath()
-  const geo = new T.ExtrudeGeometry(outline, { depth: 15, bevelThickness: .45, bevelSize: .38, bevelSegments: 3 })
-  geo.rotateX(-Math.PI / 2).translate(0, -15.45, 0)
-  return geo
+  const depth = thickness - 2 * round
+  const body = new T.ExtrudeGeometry(outline, { depth, bevelThickness: round, bevelSize: round, bevelSegments: 8 })
+  body.rotateX(-Math.PI / 2).translate(0, -depth - round, 0)
+  body.deleteAttribute('uv')
+  return mergeGeometries([toCreasedNormals(body, Math.PI / 4), lip(k.width / 2 - .02)])
+}
+
+// A black key has rounded top edges, flanks leaning in by 4 degrees (a 9.8 mm
+// wide top on 11.5 mm at the white key surface) and a beveled front.
+function sharpKey(top: number) {
+  const half = SHARP_WIDTH / 2, round = 1.25, bottom = top - 27, lean = 4 * Math.PI / 180
+  const cornerSteps = 4
+  // Cross section as x, y and outward normal. The flanks are SHARP_WIDTH apart at
+  // y=0. Each rounded top edge is an arc tangent to its flank and to the top.
+  const side = (y: number) => half - y * Math.tan(lean)
+  const outline = (h: number) => {
+    const inset = (Math.sin(lean) * (h - round) + round) / Math.cos(lean)
+    const points = [[-side(bottom), bottom, -Math.cos(lean), Math.sin(lean)]]
+    for (const [sign, from, to] of [[-1, Math.PI - lean, Math.PI / 2], [1, Math.PI / 2, lean]])
+      for (let k = 0; k <= cornerSteps; k++) {
+        const w = from + (to - from) * k / cornerSteps
+        points.push([sign * (half - inset) + round * Math.cos(w), h - round + round * Math.sin(w), Math.cos(w), Math.sin(w)])
+      }
+    points.push([side(bottom), bottom, Math.cos(lean), Math.sin(lean)])
+    return points
+  }
+  const position: number[] = [], normal: number[] = [], index: number[] = []
+  const n = outline(0).length
+  for (const { z, h, ny, nz } of sharpProfile)
+    for (const [x, y, cx, cy] of outline(h)) {
+      position.push(x, y, z)
+      normal.push(cx, cy * ny, cy * nz)
+    }
+  for (let m = 0; m < sharpProfile.length - 1; m++)
+    for (let j = 0; j < n - 1; j++) {
+      const a = m * n + j, b = a + 1, d = a + n, c = d + 1
+      index.push(a, d, b, b, d, c)
+    }
+  const cap = position.length / 3
+  for (const [x, y] of outline(0)) {
+    position.push(x, y, SHARP_FRONT)
+    normal.push(0, 0, 1)
+  }
+  for (let j = 1; j < n - 1; j++) index.push(cap, cap + j + 1, cap + j)
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3))
+  geometry.setIndex(index)
+  return geometry
 }
 
 export function buildInstrument(scene: T.Scene) {
@@ -68,8 +168,7 @@ export function buildInstrument(scene: T.Scene) {
   box(scene, black, [full + 45, 2, 10], [0, 25, -172], 1)
   for (const dir of [-1, 1])
     box(scene, casing, [23, 55, 169], [(full / 2 + 12) * dir, -19, -73], 2)
-  const sharp = new RoundedBoxGeometry(12.5, 27, LENGTH + SHARP_FRONT, 3, 1.25)
-  sharp.translate(0, 12 - 13.5, (SHARP_FRONT - LENGTH) / 2)
+  const sharp = sharpKey(keys.find(k => k.black)!.top)
   const parts = keys.map(k => {
     const group = new T.Group()
     group.position.set(k.x, 0, PIVOT)
