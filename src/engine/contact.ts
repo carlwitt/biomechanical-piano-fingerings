@@ -1,11 +1,11 @@
-import { keyFor, LENGTH, ON, PIVOT, SHARP_FRONT, surfaceAt, type Key, type Keyboard } from './keyboard.ts'
+import { keyFor, LENGTH, ON, PIVOT, resistanceN, SHARP_FRONT, surfaceAt, type Key, type Keyboard } from './keyboard.ts'
 import { poseAt, type HandMotion } from './motion.ts'
 import { clamp, type Strike } from './types.ts'
 
 // Engineering assumptions for comparing attacks on the same virtual action.
 // The effective mass and resistance are referred to the front of each key.
 export const action = {
-  resistanceN: 0.5,
+  resistanceN,
   massKg: 0.05,
   momentReferenceNm: 0.1,
   offsetMm: 4,

@@ -1,13 +1,13 @@
 import { linkRadius, PARTS, vector } from './hand.ts'
-import { capsuleContacts, surfaceHeightAt, travelAt, type Key, type KeyBody } from './keyboard.ts'
-import type { HandPose } from './motion.ts'
+import { capsuleContacts, restingCompression, surfaceHeightAt, travelAt, type Key, type KeyBody } from './keyboard.ts'
+import { thumbOnSide, type HandPose } from './motion.ts'
 import { clamp, sign } from './types.ts'
 import type { Point } from './types.ts'
 
 export { PARTS }
 export const PALM = 15,
   WRIST = 16
-export type Capsule = { id: number; a: Point; b: Point; r: number }
+export type Capsule = { region?: 'nail' | 'link'; id: number; a: Point; b: Point; r: number }
 export type Pair = { s: number; t: number; x: number; y: number; z: number }
 const pair: Pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
 
@@ -83,10 +83,33 @@ export function bodiesFor(pose: HandPose) {
   return bodies
 }
 
+// Taper the last link into the soft pad. Keep the full pad radius at the tip.
+export const shaftRatio = .72
+export const nailRatio = .43
+export function fingertipBodies(bodies: Capsule[], native: Capsule[]) {
+  const nails = new Map<number, Capsule>()
+  for (const link of native) if (link.a === link.b) nails.set(link.id, link)
+  const result: Capsule[] = []
+  for (const body of bodies) {
+    const local = body.id % PARTS
+    if (local >= PALM || local % 3 !== 2) {
+      result.push(body)
+      continue
+    }
+    result.push({ ...body, r: body.r * shaftRatio }, { ...body, a: body.b })
+    const nail = nails.get(body.id)
+    if (nail) result.push({ ...nail, region: 'nail', r: body.r * nailRatio })
+  }
+  return result
+}
+
 export function keyBodiesOf(pose: HandPose): KeyBody[] {
-  return bodiesFor(pose).map(body => ({
-    ...body, side: pose.side, finger: body.id % PARTS < PALM ? Math.floor(body.id % PARTS / 3) + 1 : 0,
-  }))
+  const edgewise = thumbOnSide(pose)
+  return fingertipBodies(bodiesFor(pose), pose.native ?? []).map(body => {
+    const finger = body.id % PARTS < PALM ? Math.floor(body.id % PARTS / 3) + 1 : 0
+    const region = body.region === 'nail' && finger === 1 && edgewise ? 'thumb nail' : body.region
+    return { ...body, region, side: pose.side, finger }
+  })
 }
 
 function connected(i: number, j: number) {
@@ -151,17 +174,25 @@ export function collisions(
     poses.flatMap((p) => p.native ?? []),
     check,
   )
-  keyPenetrations(bodies, depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
+  keyPenetrations(fingertipBodies(bodies, poses.flatMap(p => p.native ?? [])), depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
 }
 export function keyPenetrations(
   bodies: Capsule[],
   depths: Float32Array,
   record: (body: Capsule, key: Key, t: number, mm: number) => void,
+  limits?: readonly [number, number],
 ) {
   for (const body of bodies) {
+    const limit = limits?.[body.id < PARTS ? 0 : 1] ?? Infinity
     capsuleContacts(body.a, body.b, body.r, (key, t, bottom, z) => {
-      const mm = surfaceHeightAt(key, z) - depths[key.pitch - 21] * travelAt(key, z) - bottom
+      const depth = depths[key.pitch - 21]
+      const travel = depth * travelAt(key, z)
+      const allowance = key.black && limits ? Math.max(limit, restingCompression(key, z)) : limit
+      const overlap = surfaceHeightAt(key, z) - bottom
+      // A light touch can compress the pad even while the key is returning.
+      if (!limits && overlap > travel && overlap <= restingCompression(key, z)) return
+      const mm = surfaceHeightAt(key, z) - (depth === 1 ? travel : Math.min(travel, allowance)) - bottom
       if (mm > 0.01) record(body, key, t, mm)
-    })
+    }, Math.max(0, -limit))
   }
 }

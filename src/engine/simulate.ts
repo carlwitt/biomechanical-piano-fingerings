@@ -3,9 +3,9 @@ import { naturalScaleContacts, scaleRun, scalePenalty } from './scale.ts'
 import { handoffs } from './transfer.ts'
 import { upperBody } from './upper-body.ts'
 import { StressRecorder } from './stress.ts'
-import { Keyboard, ON, strokeTime } from './keyboard.ts'
+import { Keyboard, OFF, ON, strokeTime } from './keyboard.ts'
 import { keyBodiesOf } from './collisions.ts'
-import { motionFor, poseAt, padsOf, restoreHolds, HZ, type HandMotion } from './motion.ts'
+import { gapTargets, motionFor, poseAt, padsOf, restoreHolds, HZ, type HandMotion } from './motion.ts'
 import { alternativePlans, FingeringError, plan, type Plan } from './planner.ts'
 import { optimize } from './trajectory.ts'
 import { clamp, defaults, sides, solveLimits } from './types.ts'
@@ -14,12 +14,21 @@ import { assess, compareGrades } from './assessment.ts'
 import { clipPedals, pedalAt, pedalTiming, scoreEnd } from './pedal.ts'
 import { contactLoads } from './contact.ts'
 import { refine } from './refine.ts'
+import { ContactAudit } from './contact-audit.ts'
 import { validate } from './validation.ts'
+import { chordClearance, clearanceChords, measureClearance } from './clearance.ts'
 export { HZ }
 export const TOLERANCE = .06
 export type Progress = (step: string) => void
 export type Evaluation = { progress?: Progress; scoreMuscles?: MuscleScorer }
 const evaluation = (arg: Progress | Evaluation): Evaluation => typeof arg === 'function' ? { progress: arg } : arg
+
+// Prefix replay phases with the pass that requested them.
+function during(context: Evaluation, pass: string): Evaluation {
+  const { progress } = context
+  if (!progress || !pass) return context
+  return { ...context, progress: update => progress(pass + ' · ' + update) }
+}
 
 export function ringingEnd(n: Note, commands: Pedals | PedalSpan[] = []) {
   const { pedal = [], sostenuto = [] } = Array.isArray(commands) ? { pedal: commands } : commands
@@ -135,7 +144,7 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
   progress?.('Evaluating initial fingering')
   let best = replay(score, settings, seed, context)
   let grade = assess(best)
-  if (score.notes.every(n => pins?.[n.id]?.finger)) return condition(best, context)
+  if (score.notes.every(n => pins?.[n.id]?.finger)) return improveClearance(condition(best, context), context, pins)
 
   const seen = new Set([signature(seed)])
   function consider(proposal: Plan) {
@@ -209,7 +218,8 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
   }
   best = condition(best, context)
   best.search.fingerings = seen.size
-  progress?.('Selected best result from ' + seen.size + ' fingerings')
+  best = improveClearance(best, context, pins, seen)
+  progress?.('Selected best result from ' + best.search.fingerings + ' fingerings')
   return best
 }
 
@@ -234,11 +244,25 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
   const end = checkSize(score)
   progress?.('Preparing wrist paths and finger gestures')
   const naturalScale = scaleRun(score.notes, settings)?.naturals
-  const prepare = () => {
+  let hasGap = false
+  function prepare(deep: boolean) {
     const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
     if (naturalScale && motions.length === 1) naturalScaleContacts(motions[0], solution.assignments)
+    hasGap = gapTargets(motions, deep)
     return motions
   }
+  const original = replayPlacement(score, settings, solution, context, end, () => prepare(false))
+  if (!hasGap) return original
+  progress?.('Comparing contact between black keys')
+  const candidate = replayPlacement(score, settings, solution, context, end, () => prepare(true))
+  const grade = assess(candidate), prior = assess(original)
+  if (prior.possible && (candidate.legatoPenalty > original.legatoPenalty ||
+      grade.sharedShortfallMs > prior.sharedShortfallMs)) return original
+  return compareGrades(grade, prior) < 0 ? candidate : original
+}
+
+function replayPlacement(score: Score, settings: Settings, solution: Plan, context: Evaluation, end: number,
+  prepare: () => HandMotion[]) {
   const motions = prepare()
   const restored = restoreHolds(motions, score.notes)
   let requested = run(score, settings, solution, motions, end, restored, context)
@@ -252,7 +276,6 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
       if (hit && Math.abs(hit.velocity - n.velocity) > 2) errors.set(n.id, n.velocity - hit.velocity)
     })
     if (errors.size) {
-      progress?.('Refining attack velocities')
       const adjusted = prepare()
       if (restored) restoreHolds(adjusted, score.notes)
       for (const m of adjusted) for (const track of m.tracks) for (const g of track) {
@@ -262,7 +285,7 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
         g.contact += ON * (g.stroke - stroke)
         g.stroke = stroke
       }
-      const corrected = run(score, settings, solution, adjusted, end, restored, context)
+      const corrected = run(score, settings, solution, adjusted, end, restored, during(context, 'Refining attack velocities'))
       const revised = assess(corrected)
       if (compareGrades(revised, grade) < 0) {
         requested = corrected
@@ -281,8 +304,7 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
       const keep = new Set(solution.assignments.filter(n => !blocked.has(n.side)).map(n => n.id))
       const partial = prepare()
       if (restoreHolds(partial, score.notes.filter(n => keep.has(n.id)))) {
-        progress?.('Preserving holds on the other hand')
-        const candidate = run(score, settings, solution, partial, end, true, context)
+        const candidate = run(score, settings, solution, partial, end, true, during(context, 'Preserving holds on the other hand'))
         const next = assess(candidate)
         if (compareGrades(next, grade) < 0) {
           requested = candidate
@@ -291,8 +313,7 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
       }
     }
   }
-  progress?.('Comparing clearance-focused motion')
-  const clearance = run(score, settings, solution, prepare(), end, false, context)
+  const clearance = run(score, settings, solution, prepare(), end, false, during(context, 'Clearance-focused motion'))
   return compareGrades(grade, assess(clearance)) < 0 ? requested : clearance
 }
 
@@ -301,15 +322,30 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
 function condition(original: Result, context: Evaluation) {
   const { progress } = context
   const { score, settings, solution, motions, search } = original
-  if (settings.armInertia === false || !motions.length) return original
+  if (!motions.length) return original
   const end = checkSize(score)
+  // Try the same contacts with clearance across the entire phrase. Keep
+  // the measured handoffs and timing, including under the sustain pedal.
+  if (end <= 12 && original.viability.contact.unintended) {
+    progress?.('Checking clearance above unplayed keys')
+    const fresh = motions.map(m => ({ ...m, controls: [], frames: undefined, firstFrame: undefined,
+      clearance: { start: -1, end: end + 1, limit: .25 } }))
+    const trial = run(score, settings, solution, fresh, end, search.restored, context)
+    if (trial.viability.contactPassed && assess(trial).possible && trial.quality.fidelityError <= original.quality.fidelityError &&
+        trial.quality.sharedShortfallMs <= original.quality.sharedShortfallMs && trial.legatoPenalty <= original.legatoPenalty) {
+      trial.search = { ...search }
+      return trial
+    }
+  }
+  if (settings.armInertia === false) return original
   const prior = assess(original)
   // A wide window can disturb sustained contacts. On short excerpts,
   // back off once before keeping the initial path.
-  for (const strength of end <= 12 ? [1, .25] : [1]) {
-    progress?.(strength === 1 ? 'Comparing wrist motion with arm inertia' : 'Trying gentler wrist smoothing')
+  for (const [attempt, strength] of (end <= 12 ? [1, .25] : [1]).entries()) {
+    progress?.('Comparing wrist motion with arm inertia ' + (attempt + 1))
     const fresh = motions.map(m => ({ ...m, controls: [], frames: undefined, firstFrame: undefined }))
-    const candidate = run(score, settings, solution, fresh, end, search.restored, context, strength)
+    const candidate = run(score, settings, solution, fresh, end, search.restored,
+      during(context, strength < 1 ? 'Gentler wrist smoothing' : ''), strength)
     const next = assess(candidate)
     const order = compareGrades(next, prior)
     if (next.possible && (order < 0 || (order === 0 && candidate.body.summary.penalty < original.body.summary.penalty))) {
@@ -320,6 +356,87 @@ function condition(original: Result, context: Evaluation) {
   return original
 }
 
+function improveClearance(original: Result, context: Evaluation, pins: PinMap = {}, evaluated = new Set<string>()) {
+  const { score, settings, solution, motions, search } = original
+  const end = scoreEnd(score)
+  if (end > 12 || !assess(original).possible) return original
+  const focus = clearanceChords(score.notes).map(window => ({
+    ...window, clearance: measureClearance(score.notes, motions, window.start, window.end),
+  })).sort((a, b) => b.clearance.rms - a.clearance.rms)[0]
+  if (!focus || focus.clearance.worst <= chordClearance.brush || !focus.clearance.side) return original
+  const side = focus.clearance.side
+  const ids = new Set(focus.chord.map(n => n.id))
+  const originalGrade = assess(original)
+  let best = original
+  let clearance = focus.clearance
+  let trials = 0, pass = ''
+  function consider(proposal: Plan, seed: HandMotion[], restored: boolean, limit: number, holdDepth?: number) {
+    context.progress?.('Improving chord clearance ' + (++trials))
+    const fresh = seed.map(m => ({ ...m, controls: [], frames: undefined, firstFrame: undefined,
+      anchors: proposal.anchors[m.side],
+      clearance: m.side === side ? { start: focus.start, end: focus.end, limit } : undefined,
+      tracks: m.tracks.map(track => track.map(g =>
+        m.side === side && ids.has(g.note.id) && g.note.finger !== 1 ? { ...g, holdDepth } : g)),
+    }))
+    const candidate = run(score, settings, proposal, fresh, end, restored, during(context, pass))
+    const grade = assess(candidate)
+    if (!grade.possible || (originalGrade.contactPassed && !grade.contactPassed) ||
+        grade.sharedShortfallMs > originalGrade.sharedShortfallMs ||
+        candidate.quality.fidelityError > original.quality.fidelityError + .1 ||
+        candidate.legatoPenalty > original.legatoPenalty + .01) return
+    // The independent replay must preserve each physical attack and release.
+    const near = (a: number, b: number, target: number) => Math.abs(a - target) <= Math.abs(b - target) + 1 / HZ
+    if (score.notes.some((n, i) => {
+      const hit = candidate.quality.pairs[i]!, before = original.quality.pairs[i]!
+      return !near(hit.start, before.start, n.start) || !near(hit.end, before.end, n.end)
+    })) return
+    // Keep an extra travel margin over the release sensor throughout the hold.
+    const minHeld = Math.round((OFF + .03) * 127)
+    for (let frame = Math.ceil((focus.start + .05) * HZ); frame < (focus.end - .05) * HZ; frame++)
+      if (focus.chord.some(n => Math.abs(candidate.depths[frame * 88 + n.pitch - 21]) < minHeld)) return
+    const next = measureClearance(score.notes, fresh, focus.start, focus.end)
+    if (next.rms >= clearance.rms || next.worst > focus.clearance.worst + .1) return
+    candidate.search.adjusted = seed === motions && search.adjusted
+    best = candidate
+    clearance = next
+  }
+  pass = 'Air gap above the unplayed keys'
+  consider(solution, motions, search.restored, -chordClearance.hold)
+  if (clearance.worst <= .05) {
+    best.search.fingerings = search.fingerings
+    return best
+  }
+  // Compare gentler trajectories if the full air gap disturbs the attacks or holds.
+  pass = 'Wrist positions'
+  consider(solution, motions, search.restored, 3)
+  consider(solution, motions, search.restored, 2.5, .65)
+  for (const offset of [-12, 12]) {
+    const anchors = { ...solution.anchors, [side]: solution.anchors[side].map(a =>
+      Math.abs(a.time - focus.start) <= .012 ? { ...a, z: a.z + offset } : a) }
+    consider({ ...solution, anchors }, motions, search.restored, 3)
+  }
+
+  pass = 'Chord fingerings'
+  const fixed: PinMap = { ...pins, ...Object.fromEntries(solution.assignments.filter(n => !ids.has(n.id)).map(n =>
+    [n.id, { side: n.side, finger: n.finger, overrideStaff: !!n.handPin }])) }
+  const handSignature = (p: Plan) => p.assignments.filter(n => n.side === side && ids.has(n.id))
+    .map(n => n.id + ':' + n.finger).join(',')
+  const seen = new Set([handSignature(solution)])
+  let newFingerings = 0
+  for (const proposal of alternativePlans(score.notes, planningSettings(settings), score.pedal, 24, fixed, score.unisons)) {
+    const digits = handSignature(proposal)
+    if (seen.has(digits)) continue
+    seen.add(digits)
+    if (!evaluated.has(signature(proposal))) newFingerings++
+    const seed = sides.flatMap(hand => motionFor(proposal, hand, settings.scale, score.pedal) ?? [])
+    const restored = restoreHolds(seed, score.notes)
+    consider(proposal, seed, restored, 3)
+    if (seen.size >= 4) break
+  }
+  best.search.fingerings = search.fingerings + newFingerings
+  return best
+}
+
 function run(score: Score, settings: Settings, solution: Plan, motions: HandMotion[],
   end: number, restored: boolean, { progress, scoreMuscles }: Evaluation, inertiaScale = 0) {
   const duration = Math.ceil((end + .18) * 10) / 10
@@ -327,16 +444,18 @@ function run(score: Score, settings: Settings, solution: Plan, motions: HandMoti
   optimize(motions, duration, inertiaScale)
   const frames = Math.ceil(duration * HZ) + 1
   progress?.('Refining collision clearance and acceleration')
-  refine(motions,frames)
+  refine(motions, frames)
   // Signed, normalized key displacements: left negative and right positive.
   const depths = new Int8Array(frames * 88)
   const board = new Keyboard()
+  const audit = new ContactAudit(score.notes, solution.assignments)
   const recorder = new StressRecorder(frames, HZ, settings.scale)
   progress?.('Replaying physical key contacts at ' + HZ + ' Hz')
   for (let frame = -Math.ceil(.11 * HZ); frame <= frames; frame++) {
     const t = frame / HZ
     const poses = motions.map(m => poseAt(m, t))
     if (frame < frames) board.step(poses.flatMap(padsOf), t, 1 / HZ, poses.flatMap(keyBodiesOf))
+    if (frame < frames) audit.sample(board, t)
     if (frame >= -1) recorder.sample(frame, poses, board.depths)
     if (frame === frames) break
     if (frame < 0) continue
@@ -358,7 +477,7 @@ function run(score: Score, settings: Settings, solution: Plan, motions: HandMoti
   const matched = compare(score.notes, strikes, score)
   const quality = { ...matched, sharedShortfallMs: sharedShortfallMs(score, matched.pairs) }
   const viability = validate(measures, motions,
-    quality.matched === score.notes.length && !quality.extra.length, body.summary.reachable)
+    quality.matched === score.notes.length && !quality.extra.length, body.summary.reachable, audit.summary)
   if (motions.length && scoreMuscles) progress?.('Evaluating passive muscle tension in MuJoCo')
   const muscles = motions.length ? scoreMuscles?.(motions, frames) : undefined
   const scale = motions.length === 1 && scaleRun(score.notes, settings)

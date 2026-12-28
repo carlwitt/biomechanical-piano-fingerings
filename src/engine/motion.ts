@@ -1,8 +1,8 @@
 import { DOF, neutral, Rig, padRadius, limits, rad } from './hand.ts'
 import type { Chain, NativeLink } from './hand.ts'
-import { keyFor, OFF, ON, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
+import { betweenSharps, keyFor, OFF, ON, SHARP_FLAT_FRONT, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
 import { clearanceTime, MIN_HOLD } from './transfer.ts'
-import type { Pad, Key } from './keyboard.ts'
+import type { Pad, Key, ContactRegion } from './keyboard.ts'
 import { clamp, mix, smooth, sign } from './types.ts'
 import type { Point, Side, Wrist, Fingering, PedalSpan, Source } from './types.ts'
 import type { Plan, Anchor } from './planner.ts'
@@ -17,6 +17,7 @@ export interface Gesture {
   release: number
   deep?: boolean
   contactZ?: number
+  holdDepth?: number
 }
 export const HZ = 360
 export const RATE = 60
@@ -29,6 +30,8 @@ export interface HandMotion {
   controls: Float64Array[]
   frames?: Float64Array
   firstFrame?: number
+  spread?: boolean
+  clearance?: { start: number; end: number; limit: number }
 }
 export interface HandPose {
   side: Side
@@ -175,6 +178,19 @@ export function motionFor(
   return { side, scale, anchors, tracks, controls: [] }
 }
 
+// The reach estimate can place a natural behind the bevel. Compare that
+// position with a front strike instead of forcing either one on the IK.
+export function gapTargets(motions: HandMotion[], deep: boolean) {
+  let available = false
+  for (const m of motions) for (const track of m.tracks.slice(1, 4)) for (const g of track) {
+    if (!betweenSharps(g.key) || g.contactZ !== undefined || (!g.deep && g.note.target.z > SHARP_FLAT_FRONT)) continue
+    available = true
+    g.deep = deep
+    if (deep) g.contactZ = Math.min(g.note.target.z, SHARP_FLAT_FRONT - padRadius(g.note.finger, m.scale))
+  }
+  return available
+}
+
 // Try the written release before accepting a convenient early lift. Preserve
 // the key's return interval and never ask one finger for simultaneous contacts.
 // IK and measured replay decide whether the longer holds are viable together.
@@ -239,9 +255,9 @@ export function priorAt(m: HandMotion, t: number) {
       q[2] = mix(q[2], m.scale * 70 + (a.key.black ? -59 : 0), u)
       const spread = [-7, -7, 11, 34, 17, 22, -18, 8, 8, 35, 18, 8, 5, 40, 22, 7, -4, 40, 20, 12, -15, 14, 9]
       for (let k = 3; k < 26; k++) q[k] = mix(q[k], spread[k - 3] * rad, u)
+      const index = closest(m.tracks[1], t)
       // A black-key octave with a wide index-to-little span needs
       // pronation and a straighter little finger before the descent.
-      const index = closest(m.tracks[1], t)
       if (a.key.black && b.key.black && index?.key.black) {
         const d = Math.max(dt, index.contact - t, t - index.lift)
         const wide = smooth((Math.abs(index.key.x - b.key.x) / m.scale - 90) / 12) * (1 - smooth(d / 0.13)) * u
@@ -279,7 +295,9 @@ export function targetAt(g: Gesture, t: number, z: number) {
     return { y: g.surface + rise, weight: 1 - smooth(u) }
   }
   const depth = (u: number) => (u <= 0.7 ? u : u < 1.26 ? 0.98 - (1.26 - u) ** 2 / 1.12 : 0.98)
-  return { y: g.surface - travel * Math.min(depth(dt / g.stroke), depth(remain / g.release)), weight: 1 }
+  const relief = g.holdDepth === undefined ? 0 :
+    (0.98 - g.holdDepth) * smooth((t - g.note.start - .045) / .08)
+  return { y: g.surface - travel * Math.min(depth(dt / g.stroke), depth(remain / g.release), .98 - relief), weight: 1 }
 }
 
 // Interpolate generalized coordinates with a uniform cubic B-spline.
@@ -345,11 +363,37 @@ export function poseAt(m: HandMotion, t: number): HandPose {
   return rig.pose(q)
 }
 
+// The thumb IP hinge is transverse to the nail. Its signed axis follows
+// the narrow playing edge through opposition and mirrors with the hand.
+function thumbLateral(pose: HandPose) {
+  const axis = pose.axes?.[9]
+  return axis ? axis.y * sign(pose.side) : 0
+}
+const SIDEWAYS = .45
+export const thumbOnSide = (pose: HandPose) => thumbLateral(pose) >= SIDEWAYS
+
+export function contactRegion(pose: HandPose, i: number): ContactRegion {
+  const [,, joint, tip] = pose.chains[i].points
+  const nail = pose.native?.[15 + i]?.a
+  const onNail = !!nail && nail.y < tip.y - 1.5 * pose.scale
+  if (i === 0) {
+    const lateral = thumbLateral(pose)
+    // A thumb resting on its side meets the key with the edge of its nail.
+    if (onNail) return lateral >= SIDEWAYS ? 'thumb nail' : 'nail'
+    const forward = (joint.y - tip.y) / Math.hypot(joint.x - tip.x, joint.y - tip.y, joint.z - tip.z)
+    // The playing patch lies between the lateral edge and the end of the thumb.
+    return lateral >= SIDEWAYS && .8 * lateral + .6 * forward >= .7 ? 'thumb edge' : 'side'
+  }
+  if (onNail || tip.y >= joint.y || tip.z - joint.z > Math.tan(10 * rad) * (joint.y - tip.y)) return 'nail'
+  return 'pad'
+}
+
 export function padsOf(pose: HandPose): Pad[] {
   return pose.chains.map((chain, i) => ({
     side: pose.side,
     finger: i + 1,
     point: chain.points[3],
+    region: contactRegion(pose, i),
     radius: padRadius(i + 1, pose.scale),
   }))
 }

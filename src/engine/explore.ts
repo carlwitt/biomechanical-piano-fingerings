@@ -71,6 +71,7 @@ export function compareCandidates(a: Candidate, b: Candidate) {
     r.viability.collisionFrames,
     r.viability.accelerationFrames + r.viability.angularViolations,
     r.quality.sharedShortfallMs,
+    r.viability.contactPassed ? 0 : 1,
     r.quality.fidelityError,
     r.solution.effort,
   ]

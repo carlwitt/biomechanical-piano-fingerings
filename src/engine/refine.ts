@@ -1,10 +1,12 @@
-import { keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
+import { fingertipBodies, keyPenetrations, nativePairs, nearPairs, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, padRadius } from './hand.ts'
 import { ON, surfaceAt, surfaceHeightAt, type Key } from './keyboard.ts'
 import { HZ, closest, poseAt, type HandMotion } from './motion.ts'
 import { palmCenter } from './stress.ts'
 import { constrain, Projector } from './trajectory.ts'
+import { smooth } from './types.ts'
+import { chordClearance } from './clearance.ts'
 
 // Engineering limits in m/s². Applied to the kinematics before the
 // independent replay. They are not measurements of a player's capacity.
@@ -97,7 +99,25 @@ export function refine(motions: HandMotion[], frames: number) {
   const bodies = paths.flatMap((p) => p.bodies),
     depths = new Float32Array(88)
   const native = paths.flatMap((p) => p.rig.native)
+  const keyBodies = fingertipBodies(bodies, native)
   const owner = (a: Capsule) => (a.id < PARTS ? paths[0] : paths[paths.length - 1])
+  const left = motions.find(m => m.side === 'left')?.clearance
+  const right = motions.find(m => m.side === 'right')?.clearance
+  function limit(t: number, goal: HandMotion['clearance']) {
+    if (!goal) return Infinity
+    const elapsed = Math.min(t - goal.start, goal.end - t)
+    // Ease the new constraint in to preserve the strike and release motion.
+    // The full trial also tests a small allowance around either edge of the hold.
+    const nominal = 10 * ON
+    if (goal.limit < 0) {
+      if (elapsed < -chordClearance.transition) return Infinity
+      const duringTransition = nominal - (nominal - chordClearance.brush) *
+        smooth((elapsed + chordClearance.transition) / chordClearance.transition)
+      return duringTransition + (goal.limit - chordClearance.brush) * smooth(elapsed / .12)
+    }
+    if (elapsed <= 0) return Infinity
+    return nominal - smooth(elapsed / .12) * (nominal - goal.limit)
+  }
   let dirty = false
   function separate(a: Capsule, b: Capsule, v: Pair, d: number, depth: number) {
     if (d < 1e-8) return
@@ -124,6 +144,8 @@ export function refine(motions: HandMotion[], frames: number) {
   function project(i: number) {
     dirty = false
     const t = (i - buffer) / HZ
+    const limits = [limit(t, left), limit(t, right)] as const
+    const clearance = limits.some(Number.isFinite)
     // A neighbouring key can yield under the side of a finger. Leave a
     // five percent margin below escapement for unplanned key movement.
     // The independent replay calculates actual travel from all contacts.
@@ -133,12 +155,16 @@ export function refine(motions: HandMotion[], frames: number) {
       path.load(i, true)
       path.updatePalm()
       for (let j = 0; j < 5; j++) {
+        const g = closest(path.motion.tracks[j], t)
+        if (clearance) {
+          if (g && t >= g.contact - .006 && t <= g.lift + g.release) depths[g.key.pitch - 21] = 1
+          continue
+        }
         const p = path.rig.points[j][3]
         const bottom = p.y - padRadius(j + 1, path.rig.scale)
         if (bottom >= 12) continue
         const k = surfaceAt(p.x, p.z)
         if (!k || surfaceHeightAt(k, p.z) <= bottom) continue
-        const g = closest(path.motion.tracks[j], t)
         if (!g || g.key.pitch !== k.pitch || t < g.contact - 0.006 || t > g.lift + 0.006) continue
         const id = k.pitch - 21
         depths[id] = 1
@@ -146,10 +172,10 @@ export function refine(motions: HandMotion[], frames: number) {
     }
     nearPairs(bodies, 0, separate)
     nativePairs(native, separate)
-    keyPenetrations(bodies, depths, clear)
+    keyPenetrations(keyBodies, depths, clear, clearance ? limits : undefined)
     if (dirty)
       for (const path of paths) {
-        constrain(path.q, path.rig.scale)
+        constrain(path.q, path.rig.scale, path.motion.spread)
         path.locate(i)
       }
     return dirty
@@ -189,7 +215,7 @@ export function refine(motions: HandMotion[], frames: number) {
                 const weight = Math.cos((Math.PI * 0.5 * (i - j)) / width) ** 2
                 const q = path.frames.subarray(j * DOF, j * DOF + DOF)
                 for (let k = 0; k < DOF; k++) q[k] += weight * delta[k]
-                constrain(q, path.rig.scale)
+                constrain(q, path.rig.scale, path.motion.spread)
                 path.locate(j)
                 active[j] = 2
               }

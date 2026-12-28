@@ -1,7 +1,7 @@
 import { bodiesFor, nearPairs, palmLines, palmPoint, PALM, PARTS } from './collisions.ts'
 import type { Capsule, Pair } from './collisions.ts'
 import { DOF, limits, padRadius, rad, Rig, vector } from './hand.ts'
-import { SHARP_FLAT_FRONT } from './keyboard.ts'
+import { travelAt, betweenSharps, SHARP_FLAT_FRONT } from './keyboard.ts'
 import { upper } from './myo-upper.ts'
 import { closest, priorAt, targetAt, RATE, PRE } from './motion.ts'
 import type { Gesture, HandMotion, HandPose } from './motion.ts'
@@ -16,6 +16,7 @@ const SHARP_CONTACT_FRONT = SHARP_FLAT_FRONT - 4
 function targetX({ key, deep }: Gesture) {
   if (!deep) return key.x
   const middle = (key.tailLeft + key.tailRight) / 2
+  if (betweenSharps(key)) return middle
   return middle + 1.4 * Math.sign(middle - key.x)
 }
 
@@ -39,8 +40,10 @@ hi[5] = 0.36
 lo[6] = Math.max(lo[6], -33 * rad)
 lo[8] = 0
 
-export function constrain(q: Row, scale: number) {
+export function constrain(q: Row, scale: number, spread = false) {
+  const roll = q[3]
   for (let k = 0; k < DOF; k++) q[k] = clamp(q[k], lo[k] * (k === 1 ? scale : 1), hi[k] * (k === 1 ? scale : 1))
+  if (spread) q[3] = clamp(roll, -.75, .75)
 }
 
 // Damped least-squares projection of the constraint at a pad. Form the
@@ -317,7 +320,10 @@ export function optimize(motions: HandMotion[], duration: number, inertiaScale =
       for (const s of solvers) constrain(s.q, s.rig.scale)
     }
   }
-  for (const s of solvers) alignContacts(s)
+  for (const s of solvers) {
+    alignContacts(s)
+    fitSpread(s)
+  }
 }
 
 // Give the key's usable contact area precedence over the preferred posture.
@@ -371,6 +377,90 @@ function alignContacts(s: Projector) {
         right = Math.max(right, low - x)
       }
       if (Number.isFinite(left) && (left < 0.65 || right > -0.65)) q[0] += clamp((left + right) * 0.5, -2, 2)
+    }
+  }
+}
+
+const spreadDepth = .89
+
+// Build a supported wide-chord pose with room for the neighboring keys.
+// Fit all contacts together so the wrist can roll as the fingers spread.
+function spreadPose(s: Projector, goals: Gesture[]) {
+  const { rig, q, motion } = s
+  const velocity = new Float64Array(DOF)
+  const fingers = motion.tracks.map((_, i) => goals.find(g => g.note.finger === i + 1))
+  const scale = motion.scale
+  const bound = (x: number, low: number, high: number) => clamp(x, low, high) - x
+  // Seed the forearm rotation and heading inside the MyoHand joint limits.
+  q[3] = -.62
+  q[26] = -.36
+  for (let pass = 0; pass < 3800; pass++) {
+    rig.evaluate(q)
+    s.force.fill(0)
+    for (let i = 0; i < 5; i++) {
+      const body = s.bodies[3 * i + 2], { a, b } = body
+      const g = fingers[i]
+      if (!g) {
+        s.direction(body, 1, 0, Math.max(0, 23 * scale - b.y), 0, false)
+        // Keep idle fingers loosely curled instead of pushing them to
+        // their abduction limits to clear the black keys.
+        const k = 6 + 4 * i
+        s.force[k + 1] -= 50 * (q[k + 1] - (3 - i) * .1)
+        s.force[k + 2] -= 35 * (q[k + 2] - .65)
+        s.force[k + 3] -= 35 * (q[k + 3] - .24)
+        continue
+      }
+      const margin = i === 4 ? 2.8 : .3
+      const dx = bound(b.x, g.key.x - margin, g.key.x + margin)
+      const dy = g.surface - spreadDepth * travelAt(g.key, b.z) - b.y
+      const dz = bound(b.z, i ? -46 : -1.5, -.6)
+      s.direction(body, 1, dx, dy, dz, false)
+      s.direction(body, 0, 0, Math.max(0, (i ? 11 : 8) * scale - a.y), 0, false)
+      if (i) {
+        const curl = Math.min(0, a.z - b.z)
+        s.direction(body, 1, 0, 0, curl, false)
+        s.direction(body, 0, 0, 0, -curl, false)
+        const joint = 9 + 4 * i
+        s.force[joint] -= 150 * Math.max(0, q[joint] - q[joint - 1] * .9)
+      }
+    }
+    // Let the forearm roll while keeping lateral wrist deviation small.
+    s.force[4] -= 40 * q[4]
+    for (let k = 0; k < DOF; k++) {
+      const gain = k < 3 ? .045 : k < 6 || k === 26 ? .000002 : .00002
+      velocity[k] = .93 * velocity[k] + gain * s.force[k]
+      q[k] += velocity[k]
+    }
+    constrain(q, scale, true)
+  }
+  return q.slice()
+}
+
+function fitSpread(s: Projector) {
+  const m = s.motion
+  // Only move the whole hand together when no other voice needs support.
+  for (const thumb of m.tracks[0]) {
+    const goals = m.tracks.flatMap(track => {
+      const g = closest(track, thumb.contact)
+      return g && Math.abs(g.contact - thumb.contact) < .001 && Math.abs(g.lift - thumb.lift) < .001 ? [g] : []
+    })
+    if (goals.length < 3 || goals.some(g => g.key.black) || Math.abs(thumb.key.x - goals.at(-1)!.key.x) < 145 * m.scale) continue
+    const overlap = m.tracks.some(track => track.some(g => !goals.includes(g) &&
+      g.lift > thumb.contact - .2 && g.contact < thumb.lift + .2))
+    if (overlap) continue
+    s.q = priorAt(m, thumb.note.start)
+    const pose = spreadPose(s, goals)
+    m.spread = true
+    const start = Math.max(0, Math.floor((thumb.contact - .2) * RATE) + PRE)
+    const end = Math.min(m.controls.length, Math.ceil((thumb.lift + .2) * RATE) + PRE)
+    for (let i = start; i < end; i++) {
+      const time = (i - PRE) / RATE
+      const flight = Math.max(0, thumb.contact - time, time - thumb.lift)
+      const weight = 1 - smooth((flight - .04) / .16)
+      if (!weight) continue
+      const row = m.controls[i]
+      for (let k = 0; k < DOF; k++) row[k] += weight * (pose[k] - row[k])
+      row[1] += weight * (targetAt(thumb, time, -1).y - thumb.surface + spreadDepth * travelAt(thumb.key, -1))
     }
   }
 }

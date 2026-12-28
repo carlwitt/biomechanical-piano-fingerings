@@ -2,10 +2,10 @@ import * as T from 'three'
 import { bodyAt, type Body } from '../engine/upper-body.ts'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { keys, LENGTH, PIVOT, SHARP_FRONT, sharpProfile, SHARP_WIDTH, WIDTH } from '../engine/keyboard.ts'
+import { keys, LENGTH, PIVOT, SHARP_FRONT, sharpProfile, SHARP_LEAN, SHARP_WIDTH, WIDTH } from '../engine/keyboard.ts'
 import type { Key } from '../engine/keyboard.ts'
 import { lengths } from '../engine/hand.ts'
-import { bodiesFor, palmLines, radius } from '../engine/collisions.ts'
+import { bodiesFor, palmLines, radius, nailRatio, shaftRatio } from '../engine/collisions.ts'
 import type { HandPose } from '../engine/motion.ts'
 import type { Point, Side } from '../engine/types.ts'
 import { pitchName } from '../engine/types.ts'
@@ -110,7 +110,7 @@ function natural(k: Key) {
 // A black key has rounded top edges, flanks leaning in by 4 degrees (a 9.8 mm
 // wide top on 11.5 mm at the white key surface) and a beveled front.
 function sharpKey(top: number) {
-  const half = SHARP_WIDTH / 2, round = 1.25, bottom = top - 27, lean = 4 * Math.PI / 180
+  const half = SHARP_WIDTH / 2, round = 1.25, bottom = top - 27, lean = SHARP_LEAN
   const cornerSteps = 4
   // Cross section as x, y and outward normal. The flanks are SHARP_WIDTH apart at
   // y=0. Each rounded top edge is an arc tangent to its flank and to the top.
@@ -237,10 +237,10 @@ export function buildHand(scene: T.Scene, side: Side) {
     mesh(shell, capsule(Math.hypot(u-x, v-y, w-z), r), z > 0 ? band : main))
   const digits = Array.from({ length: 5 }, (_, i) => {
     const parts = lengths(i + 1, 1).map((len, j) => ({
-      shell: mesh(shell, capsule(len, radius(i, j, 1)), main),
+      shell: mesh(shell, capsule(len, radius(i, j, 1) * (j === 2 ? shaftRatio : 1)), main),
       bone: mesh(bones, capsule(len, 2.8), bone),
     }))
-    return { parts,
+    return { parts, pad: mesh(shell, sphere, main), nail: mesh(shell, sphere, trim),
       joints: Array.from({ length: 4 }, () => mesh(bones, sphere, trim)),
       metacarpal: mesh(bones, new T.CylinderGeometry(3.2, 4.3, 1, 12).translate(0, .5, 0), bone) }
   })
@@ -267,6 +267,13 @@ export function buildHand(scene: T.Scene, side: Side) {
       for (let j = 0; j < 3; j++) {
         const part = parts[j]
         align(skeleton ? part.bone : part.shell, p[j], p[j + 1], scale)
+      }
+      if (!skeleton) {
+        const r = radius(i, 2, scale)
+        ball(digits[i].pad, p[3], r)
+        const nail = pose.native?.[15 + i]
+        digits[i].nail.visible = !!nail
+        if (nail) ball(digits[i].nail, nail.a, r * nailRatio)
       }
       if (skeleton) {
         joints.forEach((s, j) => ball(s, p[j], (j === 3 ? 4 : 5.3) * scale))

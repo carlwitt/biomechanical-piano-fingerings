@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assess } from '../src/engine/assessment.ts'
-import { pedalStudy } from '../src/engine/examples.ts'
-import { capsuleContacts, keyFor, keys, Keyboard, surfaceHeightAt, travelAt } from '../src/engine/keyboard.ts'
-import { HZ, simulate } from '../src/engine/simulate.ts'
+import { examples, pedalStudy } from '../src/engine/examples.ts'
+import { capsuleContacts, keyFor, keys, Keyboard, SHARP_FLAT_FRONT, SHARP_FRONT, surfaceHeightAt, travelAt, type ContactRegion } from '../src/engine/keyboard.ts'
+import { ContactAudit } from '../src/engine/contact-audit.ts'
+import { validate } from '../src/engine/validation.ts'
+import { contactRegion, poseAt } from '../src/engine/motion.ts'
+import { scoreFromNotes } from '../src/engine/midi.ts'
+import { defaults, type Fingering } from '../src/engine/types.ts'
+import { HZ, simulate, solve } from '../src/engine/simulate.ts'
 
 test('every natural and sharp strikes once from pad travel, then releases', () => {
   const board = new Keyboard()
@@ -18,6 +23,30 @@ test('every natural and sharp strikes once from pad travel, then releases', () =
   assert.deepEqual(board.strikes.map(h => h.pitch), keys.map(k => k.pitch))
   assert.ok(board.strikes.every(h => h.start < h.end && h.finger === 2))
   assert.ok(board.depths.every(v => v === 0))
+})
+
+test('gentle pad and link contacts leave keys at rest until the load overcomes resistance', () => {
+  for (const pitch of [53, 54]) for (const link of [false, true]) {
+    const key = keyFor(pitch)!
+    const board = new Keyboard()
+    const z = key.front - 20
+    const point = { x: key.x, y: key.top + 5 - .5, z }
+    const pad = { point, radius: 5, side: 'left', finger: 2 } as const
+    const body = { ...pad, a: point, b: point, r: pad.radius }
+    const step = (frame: number) => board.step(link ? [] : [pad], frame / HZ, 1 / HZ, link ? [body] : [])
+    for (let frame = 0; frame < 10; frame++) step(frame)
+    const i = pitch - 21
+    assert.equal(board.depths[i], 0)
+    assert.equal(board.owners.at(i), undefined)
+    point.y -= .2
+    step(10)
+    assert.ok(board.depths[i] > 0)
+    assert.equal(board.owners[i]?.finger, 2)
+    point.y += .2
+    step(11)
+    assert.equal(board.depths[i], 0)
+    assert.equal(board.strikes.length, 0)
+  }
 })
 
 test('a sharp bevel clears a hovering finger and still responds on the inclined face', () => {
@@ -39,6 +68,139 @@ test('a sharp bevel clears a hovering finger and still responds on the inclined 
   })
   assert.equal(contacts.length, 1)
   assert.ok(contacts[0] > 0)
+})
+
+test('a light brush along a tapered flank does not drive the sharp down', () => {
+  const sharp = keyFor(68)!
+  const board = new Keyboard()
+  const p = { x: sharp.tailLeft - 6.8, y: 1, z: -90 }
+  const link = { a: p, b: p, r: 7, side: 'right', finger: 3 } as const
+  board.step([], 0, 1 / HZ, [link])
+  assert.equal(board.depths[68 - 21], 0)
+  // Moving across the top still actuates the sharp.
+  p.x = sharp.x
+  p.y = sharp.top + link.r - travelAt(sharp, p.z)
+  board.step([], 1 / HZ, 1 / HZ, [link])
+  assert.ok(board.strikes.some(hit => hit.pitch === sharp.pitch))
+})
+
+function chordScore(pitches: number[]) {
+  return scoreFromNotes('Mixed chord', 120, pitches.map(pitch => ({ pitch, start: .3, end: .75, velocity: 70 })))
+}
+
+test('the solver centers G between the sharps throughout the hold on either hand', () => {
+  const score = chordScore([63, 67, 70])
+  const g = keyFor(67)!
+  for (const mode of ['right', 'left'] as const) {
+    const r = simulate(score, { ...defaults, mode })
+    assert.ok(assess(r).possible, assess(r).reason)
+    assert.equal(r.quality.fidelityError, 0)
+    const finger = r.quality.pairs[1]!.finger
+    for (let frame = .3 * HZ; frame <= .75 * HZ; frame++) {
+      const tip = poseAt(r.motions[0], frame / HZ).chains[finger - 1].points[3]
+      assert.ok(tip.z < SHARP_FLAT_FRONT)
+      assert.ok(Math.abs(tip.x - (g.tailLeft + g.tailRight) / 2) < 1)
+      for (const pitch of [66, 68]) assert.equal(r.depths[frame * 88 + pitch - 21], 0)
+    }
+  }
+})
+
+test('a tight chromatic chord can use the gap or the front while honoring pins', () => {
+  const score = chordScore([61, 62, 63])
+  for (const middle of [2, 3]) {
+    const fingers = [1, middle, 5]
+    const pins = Object.fromEntries(score.notes.map((n, i) => [n.id, { side: 'right' as const, finger: fingers[i] }]))
+    const r = solve(score, { ...defaults, mode: 'right' }, pins)
+    assert.ok(assess(r).possible, assess(r).reason)
+    assert.deepEqual(r.quality.pairs.map(h => h?.finger), fingers)
+    const tip = poseAt(r.motions[0], .5).chains[middle - 1].points[3]
+    if (middle === 2) assert.ok(tip.z > SHARP_FRONT)
+    else {
+      assert.ok(tip.z < SHARP_FLAT_FRONT)
+      assert.ok(r.viability.contactPassed)
+    }
+  }
+})
+
+test('the final chord keeps the left index centered without moving neighboring keys', () => {
+  const score = examples.find(score => score.name === 'Chord progression')!
+  const result = simulate(score)
+  assert.ok(assess(result).possible)
+  assert.equal(result.quality.matched, score.notes.length)
+  assert.equal(result.quality.extra.length, 0)
+  assert.ok(result.viability.passed)
+  assert.ok(result.viability.contactPassed, JSON.stringify(result.viability.contact))
+  const start = score.notes.at(-1)!.start
+  for (const [i, note] of score.notes.entries()) {
+    if (note.start !== start) continue
+    const hit = result.quality.pairs[i]!
+    assert.ok(Math.abs(hit.start - note.start) <= 1 / HZ)
+    assert.ok(Math.abs(hit.end - note.end) <= 1 / HZ)
+  }
+  const final = score.notes.filter(n => n.start === start)
+  const left = result.motions.find(m => m.side === 'left')!
+  const g = keyFor(55)!
+  assert.equal(result.legatoPenalty, 0)
+  const end = final.find(n => n.pitch === g.pitch)!.end
+  for (let frame = Math.ceil(start * HZ); frame <= end * HZ; frame++) {
+    const pose = poseAt(left, frame / HZ)
+    assert.ok(Math.abs(pose.chains[1].points[3].x - g.x) < 2)
+    assert.equal(contactRegion(pose, 1), 'pad')
+    // Keep the idle fingers away from their 15 degree abduction stops.
+    for (const i of [2, 3]) assert.ok(Math.abs(pose.chains[i].yaw) < 10)
+  }
+  for (let frame = 0; frame < result.depths.length / 88; frame++) {
+    const time = frame / HZ
+    const down = score.notes.filter(n => time >= n.start - .05 && time <= n.end + .05)
+    for (let i = 0; i < 88; i++) {
+      const travel = Math.abs(result.depths[frame * 88 + i])
+      const note = down.find(n => n.pitch === i + 21)
+      if (!note) assert.equal(travel, 0, 'Unplayed pitch ' + (i + 21) + ' at ' + time)
+      else if (time >= note.start + .05 && time < note.end - .05) assert.ok(travel / 127 >= .9)
+    }
+  }
+  for (const motion of result.motions) {
+    const pose = poseAt(motion, start + .5)
+    assert.equal(contactRegion(pose, 0), 'thumb edge')
+    const axis = pose.axes![9]
+    axis.y *= -1
+    assert.equal(contactRegion(pose, 0), 'side')
+    const [,,, thumbTip] = pose.chains[0].points
+    pose.native![15].a.y = thumbTip.y - 2 * pose.scale
+    assert.equal(contactRegion(pose, 0), 'nail')
+    axis.y *= -1
+    assert.equal(contactRegion(pose, 0), 'thumb nail')
+    if (motion.side === 'left') {
+      const [,, joint, tip] = pose.chains[1].points
+      assert.equal(contactRegion(pose, 1), 'pad')
+      assert.ok(Math.atan2(tip.z - joint.z, joint.y - tip.y) <= Math.PI / 18)
+      tip.z = joint.z + 12
+      assert.equal(contactRegion(pose, 1), 'nail')
+    }
+  }
+  const contact = { ...result.viability.contact, thumbNail: HZ, crossingNail: HZ }
+  assert.ok(validate(result.measures, result.motions, true, true, contact).contactPassed)
+  const tolerated = assess({ ...result, viability: { ...result.viability, contact } })
+  assert.ok(Math.abs(assess(result).handComfort - tolerated.handComfort - 2) < 1e-9)
+})
+
+test('the side of the thumb nail is expected at crossings and tolerated elsewhere', () => {
+  const at = (id: number, pitch: number, finger: number): Fingering =>
+    ({ id, pitch, start: id / 2, end: id / 2 + .4, velocity: 64, side: 'right', finger, target: { x: 0, y: 0, z: 0 } })
+  // C, D, E with 1-2-3, then the thumb passes under to F.
+  const line = [at(0, 60, 1), at(1, 62, 2), at(2, 64, 3), at(3, 65, 1)]
+  const audit = new ContactAudit(line, line)
+  const board = new Keyboard()
+  const touch = (note: Fingering, region: ContactRegion) => {
+    board.requests.fill(0)
+    board.requests[note.pitch - 21] = 1
+    board.owners[note.pitch - 21] = { side: 'right', finger: note.finger, point: note.target, radius: 8, region }
+    audit.sample(board, note.start + .2)
+  }
+  touch(line[0], 'thumb nail')
+  touch(line[1], 'nail')
+  touch(line[3], 'thumb nail')
+  assert.deepEqual(audit.summary, { unintended: 0, unsupported: 0, shallow: 0, nail: 1, thumbNail: 1, crossingNail: 1 })
 })
 
 test('the three-pedal study preserves key releases, soft attacks and independent sounding tails', () => {

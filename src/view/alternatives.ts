@@ -51,13 +51,13 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap)
         r.viability.peaks[part].value.toFixed(1) + ' / ' + r.viability.bounds[part]).join(' · ')
       const values = [entry.label, r.quality.matched + ' / ' + r.score.notes.length,
         String(r.quality.extra.length), r.viability.maxCollision.toFixed(2), acceleration,
-        !entry.grade.possible ? 'Checks failed' : entry.grade.sharedShortfallMs
+        !entry.grade.possible || !entry.grade.contactPassed ? 'Checks failed' : entry.grade.sharedShortfallMs
           ? 'Shared holds ' + entry.grade.sharedShortfallMs + ' ms short' : 'Checks passed']
       values.forEach((value, i) => {
         const cell = tr.insertCell()
         cell.textContent = value
         if (i === 5) {
-          cell.className = !entry.grade.possible ? 'bad' : entry.grade.sharedShortfallMs ? '' : 'passed'
+          cell.className = !entry.grade.possible || !entry.grade.contactPassed ? 'bad' : entry.grade.sharedShortfallMs ? '' : 'passed'
           cell.title = entry.grade.reason
         }
       })

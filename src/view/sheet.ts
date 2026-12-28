@@ -183,13 +183,13 @@ export function sheetMusic(
       ? 'Best with these pins · ' + percent(bestFit.grade.comfort)
       : 'No feasible result yet for these pins'
     const state = $('feasible')
-    state.className = !grade ? 'draft' : grade.possible ? '' : 'bad'
+    state.className = !grade ? 'draft' : grade.possible && grade.contactPassed ? '' : 'bad'
     state.textContent = !grade
       ? job && !searching
         ? 'Simulating…'
         : 'Unscored changes'
       : grade.possible
-        ? 'Possible'
+        ? grade.contactPassed ? 'Possible' : 'Contact checks failed'
         : 'Impossible in model'
     showComfort($('comfort'), grade?.possible ? grade.comfort : undefined,
       grade?.reason || 'Replay unchanged', 'Ergonomics ')
@@ -408,6 +408,7 @@ export function sheetMusic(
           grade = {
             failed: [],
             possible: false,
+            contactPassed: false,
             comfort: 0,
             handComfort: 0,
             pedalPenalty: initial.pedaling.penalty,

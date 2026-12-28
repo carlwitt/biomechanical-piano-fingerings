@@ -11,6 +11,7 @@ import { readMidi, writeMidi } from './engine/midi.ts'
 import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
 import { musicalClock } from './engine/grid.ts'
 import { choicesOf } from './engine/assessment.ts'
+import { thumbNailPenalty } from './engine/contact-audit.ts'
 import { printedRange, scoreBook, type Book, type Range } from './engine/book.ts'
 import { passages } from './view/passages.ts'
 import { sheetMusic } from './view/sheet.ts'
@@ -307,9 +308,10 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   $('export-scope').textContent = 'Replay · ' + score.name
   $('export-book').hidden = !book || !activeRange
   $<HTMLButtonElement>('alternatives').disabled = false
-  const bad = !data.viability.passed
-  $('motion-status').textContent = data.viability.motionPassed ? 'Motion checks passed' : 'Motion checks failed'
-  $('motion-status').classList.toggle('bad', !data.viability.motionPassed)
+  const bad = !data.viability.passed || !data.viability.contactPassed
+  $('motion-status').textContent = !data.viability.motionPassed ? 'Motion checks failed' :
+    data.viability.contactPassed ? 'Motion checks passed' : 'Contact checks failed'
+  $('motion-status').classList.toggle('bad', !data.viability.motionPassed || !data.viability.contactPassed)
   $('quality').classList.toggle('bad', bad)
   $('quality').firstElementChild!.replaceWith(icon(bad ? 'CircleAlert' : 'CircleCheck'))
   $('matches').textContent = quality.matched + ' / ' + score.notes.length + ' notes matched' + (quality.extra.length ? ' · ' + quality.extra.length + ' extra' : '')
@@ -603,6 +605,8 @@ function showReport() {
     ' mm at ' + clock.label(arm.peakTime) + ' · Arm deduction ' + arm.penalty.toFixed(2) + ' pts'
   $('arm-summary').classList.toggle('bad', !arm.reachable)
   const contact = result.contacts.summary
+  const audit = result.viability.contact
+  $('contact-summary').classList.toggle('bad', !result.viability.contactPassed)
   const muscles = result.muscles
   $('muscle-summary').hidden = !muscles
   if (muscles) {
@@ -611,12 +615,18 @@ function showReport() {
       ' Hz · Peak passive tension ' + peak.forceN.toFixed(2) + ' N · ' + peak.side + ' ' + peak.muscle +
       ' at ' + clock.label(peak.frame / HZ) + ' · Muscle deduction ' + penalty.toFixed(2) + ' pts'
   }
+  const thumbNail = thumbNailPenalty(audit.thumbNail)
   $('contact-summary').textContent = result.search.fingerings + ' distinct fingering' +
     (result.search.fingerings === 1 ? '' : 's') + ' tested · Estimated peak force ' +
     contact.forcePeakN.toFixed(2) + ' N · Peak finger moment ' + contact.momentPeakNm.toFixed(3) +
     ' N·m · ' + contact.vulnerable + ' attacks sensitive to a 4 mm shift · Contact deduction ' +
     contact.penalty.toFixed(2) + ' pts · Legato deduction ' + result.legatoPenalty.toFixed(2) + ' pts' +
-    (result.patternPenalty ? ' · Scale pattern deduction ' + result.patternPenalty + ' pts' : '')
+    (result.patternPenalty ? ' · Scale pattern deduction ' + result.patternPenalty + ' pts' : '') +
+    (audit.crossingNail ? ' · Thumb nail edge at crossings ' + audit.crossingNail : '') +
+    (thumbNail ? ' · Thumb nail ' + audit.thumbNail + ' · Thumb nail deduction ' + thumbNail.toFixed(2) + ' pts' : '') +
+    (result.viability.contactPassed ? ' · Fingertip support and clearance passed' :
+      ' · Key samples outside limits · Unplayed ' + audit.unintended + ' · Nail ' + audit.nail +
+      ' · Outside pad ' + audit.unsupported + ' · Shallow hold ' + audit.shallow)
   $('check-title').textContent = 'MyoHand · ' + Math.round(100 * result.settings.scale) + '%'
   $('check-status').classList.toggle('bad', !motionPassed)
   $('check-status').textContent = motionPassed ? 'Joint ranges and acceleration within limits' :
