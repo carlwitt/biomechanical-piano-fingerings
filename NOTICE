@@ -15,6 +15,17 @@ Copyright 2025 Vikash Kumar, Vittorio Caggiano
 Apache License, Version 2.0. See research/LICENSE-MyoSim.
 https://github.com/MyoHub/myo_sim
 
+Godot XR Tools hand model (hand_r.gltf)
+Miodrag Sejic (DigitalN8m4r3), CC0 1.0 Universal
+https://github.com/GodotVR/godot-xr-tools/tree/6fc5361db295c12b5e51ee5b9fee09751a4458e7/addons/godot-xr-tools/hands
+
+Blender Studio and contributors, Human Base Meshes 1.4.1 (Realistic Hand)
+CC0 1.0 Universal
+https://www.blender.org/download/demo-files/#assets
+
+Both meshes were fitted to MyoHand, subdivided and mirrored for playback.
+https://creativecommons.org/publicdomain/zero/1.0/
+
 The standalone build also embeds the licenses of its npm dependencies
 (OpenSheetMusicDisplay, xmldom, fflate, Three.js, midi-file, Lucide and
 Inter) in the HTML template named `licenses`.
