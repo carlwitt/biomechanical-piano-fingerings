@@ -1,12 +1,13 @@
 import './style.css'
 import clairURL from '../examples/clair-de-lune-claude-debussy.mxl?url&inline'
 import {
-  createElement, FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, Scan, Hash, Bone,
+  createElement, Hand, FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, RotateCcw, Hash,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw,
 } from 'lucide'
+import { readMano, type Mano } from './engine/mano.ts'
 import { Player } from './audio.ts'
-import { examples as builtInExamples, leftScale, rightScale } from './engine/examples.ts'
+import { examples as builtInExamples, leftScale, rightScale, mirrorStudy } from './engine/examples.ts'
 import { readMidi, writeMidi } from './engine/midi.ts'
 import { handAssignedXML, midiStaff, readMusicXML } from './engine/musicxml.ts'
 import { musicalClock } from './engine/grid.ts'
@@ -22,19 +23,19 @@ import { solverStages } from './view/progress.ts'
 import { HZ, type Result } from './engine/simulate.ts'
 import { clamp, completeFingering, defaults, fingeringConflict, sides } from './engine/types.ts'
 import type { PinMap, Score, Mode, Settings } from './engine/types.ts'
+import { defaultSurface, type Surface } from './view/skin.ts'
 import { createScene } from './view/scene.ts'
 import type { CameraView } from './view/scene.ts'
 import { measurements } from './view/measurements.ts'
 import { alternatives } from './view/alternatives.ts'
 import { timeline, formatTime } from './view/roll.ts'
-import Simulator from './worker.ts?worker&inline'
 import type { SimulationReply } from './worker.ts'
 
-const exercises = [rightScale, leftScale, ...builtInExamples.filter(s => s !== rightScale && s !== leftScale)]
+const exercises = [rightScale, leftScale, ...builtInExamples.filter(s => s !== rightScale && s !== leftScale), mirrorStudy]
 const clair = { name: 'Clair de lune', bars: ['29-30', '41-42'] }
 const examples = [...exercises, clair]
 
-const icons = { FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, Scan, Hash, Bone,
+const icons = { Hand, FileMusic, ChevronDown, Upload, Download, CircleHelp, Github, Box, RotateCcw, Hash,
   Maximize, Minimize, Mouse, SkipBack, Play, Pause, SkipForward, Repeat2, Volume2, VolumeX,
   Piano, Activity, ChevronLeft, Info, ZoomIn, SlidersHorizontal, CircleCheck, CircleAlert, ListMusic, ChevronRight, X, Table2, Check, RefreshCw }
 type Icon = keyof typeof icons
@@ -207,7 +208,45 @@ function toggle(id: string, change: (on: boolean) => void) {
 }
 toggle('loop', value => { loop = value })
 toggle('labels', value => scene?.numbers(value))
-toggle('skeleton', value => scene?.skeleton(value))
+let mano: Mano | undefined
+const manoSolve = $<HTMLInputElement>('mano-solve')
+const manoFile = $<HTMLInputElement>('mano-file')
+const lengthSelect = $<HTMLSelectElement>('finger-lengths')
+lengthSelect.onchange = () => {
+  const manoLengths = lengthSelect.value === 'mano' ? mano?.lengths : undefined
+  // Keep the displayed model in sync if the user cancels or the worker fails.
+  lengthSelect.value = settings.manoLengths ? 'mano' : 'myo'
+  if (result && !worker) compute(result.score, example, { ...settings, manoLengths }, sheet.pins())
+}
+let surface: Surface = defaultSurface
+function handMenu(name: Surface) {
+  if (name !== surface) scene?.surface(name, mano)
+  surface = name
+  $('hand-name').textContent = name
+  const options: Surface[] = ['Godot', 'Capsules', 'Skeleton']
+  if (mano) options.push('MANO')
+  menuOptions('hand-menu', options, name, v => v === 'Godot' ? 'Godot XR' : v, handMenu)
+}
+function loadHands(buffer: ArrayBuffer, select = true) {
+  mano = readMano(buffer)
+  $('mano-import').hidden = true
+  $('mano-options').hidden = false
+  $('length-label').hidden = lengthSelect.hidden = false
+  handMenu(select ? 'MANO' : surface)
+}
+$('mano-open').onclick = () => manoFile.click()
+manoFile.onchange = async () => {
+  const file = manoFile.files?.[0]
+  if (!file) return
+  manoFile.value = ''
+  try { loadHands(await file.arrayBuffer()) }
+  catch (error) { $('mano-info').textContent = (error as Error).message }
+}
+if (import.meta.env.DEV && document.querySelector('meta[name="local-mano"]')) {
+  fetch('/output/hands.mano').then(response => response.arrayBuffer()).then(data => loadHands(data, false))
+    .catch(error => message('MANO unavailable. ' + error.message))
+}
+handMenu(surface)
 toggle('expand', value => {
   document.body.classList.toggle('expanded', value)
   $('expand').replaceChildren(icon(value ? 'Minimize' : 'Maximize'))
@@ -316,6 +355,7 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   result = data
   example = index
   settings = data.settings
+  lengthSelect.value = settings.manoLengths ? 'mano' : 'myo'
   const { score, strikes, quality, duration } = data
   // MIDI has no written staff. Keep the two staves from the first
   // two-hand solve stable through edits, searches and passage previews.
@@ -343,9 +383,10 @@ function load(data: Result, index: number, edited = false, keep?: PinMap, focus?
   $('export-book').hidden = !book || !activeRange
   $<HTMLButtonElement>('alternatives').disabled = false
   const bad = !data.viability.passed || !data.viability.contactPassed
-  $('motion-status').textContent = !data.viability.motionPassed ? 'Motion checks failed' :
+  $('motion-status').textContent = !data.viability.changesPassed ? 'Finger substitution failed' :
+    !data.viability.motionPassed ? 'Motion checks failed' :
     data.viability.contactPassed ? 'Motion checks passed' : 'Contact checks failed'
-  $('motion-status').classList.toggle('bad', !data.viability.motionPassed || !data.viability.contactPassed)
+  $('motion-status').classList.toggle('bad', !data.viability.changesPassed || !data.viability.motionPassed || !data.viability.contactPassed)
   $('quality').classList.toggle('bad', bad)
   $('quality').firstElementChild!.replaceWith(icon(bad ? 'CircleAlert' : 'CircleCheck'))
   $('matches').textContent = quality.matched + ' / ' + score.notes.length + ' notes matched' + (quality.extra.length ? ' · ' + quality.extra.length + ' extra' : '')
@@ -372,7 +413,8 @@ function metric(value: number) {
   return value < .1 ? '&lt;0.1 ms' : value.toFixed(1) + ' ms'
 }
 function remember() {
-  if (book && result) book.remember(result.score, sheet.draft(), sheet.pins(), sheet.choices())
+  // Alternative previews have their own local clock, not the active passage's.
+  if (book && result) book.remember(result.score, sheet.draft(), sheet.pins(), sheet.choices(), explorer.previewing ? null : activeRange)
 }
 function showBook() {
   if (!result || worker) return
@@ -445,12 +487,13 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
   $<HTMLButtonElement>('export').disabled = true
   $<HTMLButtonElement>('export-hands-xml').disabled = true
   $<HTMLButtonElement>('alternatives').disabled = true
-  const job = worker = new Simulator()
+  const job = worker = sheet.takeWorker()
   function recover() {
     if (reference && book) browser.show(book, false)
   }
-  const finish = () => {
-    job.terminate()
+  const finish = (reuse = false) => {
+    if (reuse) sheet.returnWorker(job)
+    else job.terminate()
     worker = undefined
     cancelSolve = undefined
     $('score-browser').inert = $('dock').inert = $('stage').inert = $('footer-controls').inert = false
@@ -474,7 +517,7 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
       progress?.(data.update)
       return
     }
-    finish()
+    finish(true)
     if ('error' in data) {
       recover()
       message(data.error)
@@ -483,7 +526,16 @@ function compute(score: Score, index: number, opts: Settings, keep?: PinMap, sel
       if(selection) activeRange=selection.range
       else if(!keep){book=undefined;activeRange=undefined}
       browser.close()
+      const prior = resume && result && !!result.settings.manoLengths !== !!opts.manoLengths ? result : undefined
       load(data.result, index, false, keep, resume?.focus)
+      if (prior) {
+        const label = prior.settings.manoLengths ? 'Previous MANO' : 'Previous MyoHand'
+        sheet.comparePrevious(label, prior)
+        const previous = choicesOf(prior)
+        const changed = data.result.solution.assignments.filter(n => fingeringConflict(n, previous[n.id]))
+        if (!sheet.busy())
+          message(changed.length + ' of ' + score.notes.length + ' fingerings changed. Compare with ' + label + ' in the report.')
+      }
       if(selection && $('sheet').hidden)sheet.show()
       if (resume) seek(resume.time)
     }
@@ -599,6 +651,7 @@ function setForm(opts: Settings) {
   scale.valueAsNumber = Math.round(opts.scale * 100)
   inertia.checked = opts.armInertia !== false
   mujoco.checked = opts.mujoco !== false
+  manoSolve.checked = !!opts.manoLengths
   staffLock.checked = opts.lockStaffHands !== false
   document.querySelector<HTMLInputElement>('input[value="' + opts.mode + '"]')!.checked = true
   updateSettings()
@@ -619,9 +672,13 @@ $('model').onsubmit = e => {
   // submission should change the preferred hand for newly imported files.
   importMode = mode
   $<HTMLDialogElement>('settings-dialog').close()
-  const next={mode,scale:scale.valueAsNumber/100,lockStaffHands:staffLock.checked,armInertia:inertia.checked,mujoco:mujoco.checked}
-  if(browser.visible())settings=next
-  else if(result)compute(result.score,example,next,sheet.pins())
+  const next = {
+    mode, scale: scale.valueAsNumber / 100, lockStaffHands: staffLock.checked,
+    armInertia: inertia.checked, mujoco: mujoco.checked,
+    manoLengths: manoSolve.checked ? mano?.lengths : undefined,
+  }
+  if (browser.visible()) settings = next
+  else if (result) compute(result.score, example, next, sheet.pins())
 }
 
 function showReport() {
@@ -732,6 +789,8 @@ if (embedded) {
     settings.mode = embedded.dataset.mode as Mode
     solveSelection(printedRange(source.labels, embedded.dataset.bars), true)
   } else compute(score, -1, settings, undefined, { reference: !!completeFingering(score) })
+} else if (query.get('piece') === 'hands') {
+  playExample(exercises.indexOf(mirrorStudy))
 } else if (query.get('piece') === 'clair') {
   playExample(exercises.length)
   const bars = query.get('bars')

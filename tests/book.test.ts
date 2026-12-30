@@ -106,6 +106,20 @@ test('full score export retains separate passage edits, hand pins and untouched 
   assert.equal(reopened.notation!.fingers[3].finger, 2)
   assert.deepEqual(reopened.notation!.pins[3], { side: 'left' })
 })
+test('pedal edits in a passage retain the incoming press and update the full score', () => {
+  const book = scoreBook(piece())
+  const range = { first: 1, last: 1 }
+  const part = book.excerpt(range)
+  const pedal = [{ start: 0, end: 1 }, { start: 1.04, end: 2.5 }]
+  book.remember({ ...part, pedal, pedalEdited: true }, {}, {}, {}, range)
+  assert.deepEqual(book.excerpt(range).pedal, pedal)
+  assert.deepEqual(readMusicXML(book.exportXML(), 'full').pedal, [
+    { start: 1.9, end: 3 }, { start: 3.04, end: 4.5 },
+  ])
+  book.remember(part, {}, {}, {}, range)
+  assert.deepEqual(book.score.pedal, piece().pedal)
+})
+
 test('a passage can be extracted from a source longer than a full simulation', () => {
   const s = piece()
   s.notes.at(-1)!.start = 660

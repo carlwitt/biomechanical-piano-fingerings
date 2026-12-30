@@ -237,7 +237,7 @@ export function buildHand(scene: T.Scene, side: Side) {
     mesh(shell, capsule(Math.hypot(u-x, v-y, w-z), r), z > 0 ? band : main))
   const digits = Array.from({ length: 5 }, (_, i) => {
     const parts = lengths(i + 1, 1).map((len, j) => ({
-      shell: mesh(shell, capsule(len, radius(i, j, 1) * (j === 2 ? shaftRatio : 1)), main),
+      len, shell: mesh(shell, capsule(len, radius(i, j, 1) * (j === 2 ? shaftRatio : 1)), main),
       bone: mesh(bones, capsule(len, 2.8), bone),
     }))
     return { parts, pad: mesh(shell, sphere, main), nail: mesh(shell, sphere, trim),
@@ -266,7 +266,19 @@ export function buildHand(scene: T.Scene, side: Side) {
       const p = chain.points
       for (let j = 0; j < 3; j++) {
         const part = parts[j]
-        align(skeleton ? part.bone : part.shell, p[j], p[j + 1], scale)
+        const link = skeleton ? part.bone : part.shell
+        align(link, p[j], p[j + 1], scale)
+        // Keep spherical end caps at the contact radius when switching
+        // between the source dimensions and a MANO length profile.
+        const len = link.position.distanceTo(p[j + 1]) / scale
+        if (Math.abs(part.len - len) > 1e-5) {
+          part.len = len
+          for (const object of [part.bone, part.shell]) {
+            const old = object.geometry as T.CapsuleGeometry
+            object.geometry = capsule(len, old.parameters.radius)
+            old.dispose()
+          }
+        }
       }
       if (!skeleton) {
         const r = radius(i, 2, scale)

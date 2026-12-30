@@ -200,6 +200,7 @@ export function capsuleContacts(a: Point, b: Point, radius: number,
 
 export type ContactRegion = 'pad' | 'thumb edge' | 'thumb nail' | 'nail' | 'side' | 'link'
 export type Pad = { side: Side; finger: number; point: Point; radius: number; region?: ContactRegion }
+export type KeyRequests = { index: number; compression: number; depth: number; pad?: Pad }[]
 export type KeyBody = { region?: ContactRegion; a: Point; b: Point; r: number; side: Side; finger: number }
 // A quasi-static displacement model with a finite key return speed.
 // Deliberately unaware of the MIDI score, IK goals and proposed fingering.
@@ -231,10 +232,26 @@ export class Keyboard {
     return true
   }
 
-  step(pads: Pad[], time: number, dt: number, bodies: KeyBody[] = []) {
+  // Only the geometry is independent of prior frames. Even when it matches,
+  // advance the key return, owners, sensor crossings and active strikes.
+  requestsAtPose(): KeyRequests {
+    const saved: KeyRequests = []
+    for (let i = 0; i < keys.length; i++) {
+      if (this.requests[i] || this.compression[i])
+        saved.push({ index: i, compression: this.compression[i], depth: this.requests[i],
+          pad: this.requests[i] ? this.pads[i] : undefined })
+    }
+    return saved
+  }
+  step(pads: Pad[], time: number, dt: number, bodies: KeyBody[] = [], saved?: KeyRequests) {
     this.previousCompression.set(this.compression)
     this.compression.fill(0)
     this.requests.fill(0)
+    if (saved) for (const { index, compression, depth, pad } of saved) {
+      this.compression[index] = compression
+      this.requests[index] = depth
+      this.pads[index] = pad
+    }
     for (const pad of pads) {
       const { x, y, z } = pad.point
       if (y - pad.radius > SHARP_TOP) continue

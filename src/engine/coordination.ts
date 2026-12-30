@@ -1,6 +1,32 @@
-import { HZ, type Gesture, type HandMotion } from './motion.ts'
-import { clamp, sign } from './types.ts'
-import { groupAttacks } from './transfer.ts'
+import { positionCrossing, priorAt, type Gesture, type HandMotion } from './motion.ts'
+import { sign } from './types.ts'
+
+const front = { z: 70, height: 40 }
+
+// When the same hand passes underneath on both sides of a rest, move
+// across at the front rather than switching vertical order mid-crossing.
+function prepareCrossing(m: HandMotion, other: HandMotion, gestures: Gesture[]) {
+  const preparation = []
+  let held: Gesture | undefined
+  const dir = sign(m.side)
+  for (const g of gestures) {
+    if (g.note.side !== m.side) continue
+    const last = held, time = g.note.start
+    if (!held || g.lift > held.lift) held = g
+    if (!last || time - last.lift < .4 || last.key.black || last.position === 'over') continue
+    const wrist = priorAt(m, time), opposite = priorAt(other, time)
+    if ((opposite[0] - wrist[0]) * dir <= 20 || wrist[2] <= opposite[2]) continue
+    if (!last.position) {
+      const over = gestures.filter(n => n.note.side === other.side &&
+        n.note.start >= last.note.start && n.note.start <= last.note.end + .01)
+      if (!over.length || over.some(n => n.position || (n.key.x - last.key.x) * dir <= 0)) continue
+      positionCrossing([last], over)
+    }
+    const anchor = m.anchors.find(a => Math.abs(a.time - time) < .012)
+    if (anchor) preparation.push({ ...anchor, ...front, time: last.lift + .1 })
+  }
+  if (preparation.length) m.anchors = [...m.anchors, ...preparation].sort((a, b) => a.time - b.time)
+}
 
 export function coordinate(motions: HandMotion[]) {
   const gestures = motions.flatMap(m => m.tracks.flat()).sort((a,b) => a.note.start - b.note.start)
@@ -20,6 +46,7 @@ export function coordinate(motions: HandMotion[]) {
     }
     next.set(g.note.pitch, g)
   }
+  if (motions.length === 2) motions.forEach((m, i) => prepareCrossing(m, motions[1 - i], gestures))
   for(const m of motions){
     m.clearance = {start:-1,end:Infinity,limit:.25}
     m.coordinated = true
@@ -58,7 +85,7 @@ export function coordinate(motions: HandMotion[]) {
         else return {...a,z:15,height:58}
       }
       if(g.position==='over')return {...a,x:a.x+sign(m.side)*10,z: -62, height:74}
-      if(g.position==='front')return {...a,z:70,height:40}
+      if(g.position==='front')return {...a,...front}
       return {...a,x:a.x+sign(m.side)*10,z:a.z+6}
     })
   }

@@ -98,7 +98,11 @@ export class Rig {
   native: NativeLink[]
   points = Array.from({ length: 5 }, () => Array.from({ length: 4 }, vector))
 
-  constructor(side: Side, scale: number) {
+  private manoLengths?: number[][]
+  // Only requested by the skin renderer, in thumb-to-little order.
+  rotations?: Float64Array
+  constructor(side: Side, scale: number, manoLengths?: number[][]) {
+    this.manoLengths = manoLengths
     this.side = side
     this.scale = scale
     this.dir = sign(side)
@@ -144,14 +148,17 @@ export class Rig {
     for (let j = 0; j < 4; j++) {
       const k = 6 + 4 * i + j
       turn(m, k, q[k], this.axes[k], this.dir)
-      if (j) transform(points[j], points[j - 1], m, links[j], this.scale)
-      if (j && native) {
-        const index = i * 3 + j - 1,
-          body = this.native[index],
+      if (!j) continue
+      const index = i * 3 + j - 1
+      this.rotations?.set(m, 9 * index)
+      const scale = this.manoLengths ? this.scale * this.manoLengths[i][j - 1] / lengthsMM[i][j - 1] : this.scale
+      transform(points[j], points[j - 1], m, links[j], scale)
+      if (native) {
+        const body = this.native[index],
           endpoints = capsules[index]
-        transform(body.a, points[j - 1], m, endpoints[0], this.scale)
-        transform(body.b, points[j - 1], m, endpoints[1], this.scale)
-        if (j === 3) transform(this.native[15 + i].a, points[2], m, nails[i], this.scale)
+        transform(body.a, points[j - 1], m, endpoints[0], scale)
+        transform(body.b, points[j - 1], m, endpoints[1], scale)
+        if (j === 3) transform(this.native[15 + i].a, points[2], m, nails[i], scale)
       }
     }
     return points[3]

@@ -19,6 +19,8 @@ export interface Measures {
   angle: Int16Array
   rotation: Uint8Array
   collision: Uint16Array
+  // Forearm-to-forearm contact has no hand part to index. One depth per frame.
+  armCollision: Uint16Array
   // Deepest contact for each part. -1 is clear, -2/-3 are forearms, -21 to -108 are keys.
   partner: Int8Array
   overlaps: Overlap[]
@@ -45,11 +47,11 @@ export function rotationScore(finger: number, yaw: number) {
 function spans(points: Point[]) {
   return [distance(points[0], points[3]), distance(points[0], points[2]), distance(points[1], points[3])]
 }
-function reference(scale: number) {
+function reference(scale: number, manoLengths?: number[][]) {
   const wrist = { x: 0, z: 0 }
-  const rig = new Rig('right', scale).evaluate(neutral(wrist, 'right', scale))
+  const rig = new Rig('right', scale, manoLengths).evaluate(neutral(wrist, 'right', scale))
   return rig.points.map((points,i) => {
-    const [a, b, c] = lengths(i + 1, scale)
+    const [a, b, c] = manoLengths ? manoLengths[i].map(n => n * scale) : lengths(i + 1, scale)
     return { points, relaxed: spans(points), straight: [a + b + c, a + b, b + c] }
   })
 }
@@ -68,16 +70,16 @@ export class StressRecorder {
   private axes: (Point | undefined)[] = []
   private load: TransferLoad
   private frames: number
-  constructor(frames: number, hz: number, scale: number) {
+  constructor(frames: number, hz: number, scale: number, manoLengths?: number[][]) {
     this.frames = frames
     this.rate = hz
     this.load = new TransferLoad(hz, STRIDE)
     const size = frames * STRIDE
     this.data = { stretch: new Uint8Array(size), acceleration: new Float32Array(size), transfer: new Uint8Array(size),
       angle: new Int16Array(size), rotation: new Uint8Array(size),
-      collision: new Uint16Array(size), partner: new Int8Array(size).fill(-1),
+      collision: new Uint16Array(size), armCollision: new Uint16Array(frames), partner: new Int8Array(size).fill(-1),
       overlaps: [], travel: 0 }
-    this.ref = reference(scale)
+    this.ref = reference(scale, manoLengths)
   }
 
   // Include one actual pose before and after the replay for centered
@@ -162,7 +164,8 @@ export class StressRecorder {
     let maximum = 0, first = -1, second = -1
     collisions(poses, depths, (a, b, mm) => {
       const value = Math.round(mm * 100)
-      if (value > collision[base + a]) {
+      if (a < 0) this.data.armCollision[frame] = value
+      else if (value > collision[base + a]) {
         collision[base + a] = value
         partner[base + a] = b
       }

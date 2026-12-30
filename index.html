@@ -82,6 +82,11 @@
         <div class="tool-group" id="fingering-tools">
           <label for="playback-fingering"><i data-icon="Piano"></i><span>Fingering</span></label>
           <select id="playback-fingering" aria-label="Playback fingering" disabled></select>
+          <label for="finger-lengths" id="length-label" hidden>Finger lengths</label>
+          <select id="finger-lengths" hidden title="Recompute the current passage with different finger lengths">
+            <option value="myo">MyoHand</option>
+            <option value="mano">MANO</option>
+          </select>
           <span id="playback-status" role="status"></span>
           <button id="cancel-preview" class="icon" aria-label="Cancel fingering simulation" title="Cancel fingering simulation" hidden><i data-icon="X"></i></button>
         </div>
@@ -93,11 +98,16 @@
             <div class="menu" id="camera-menu" hidden></div>
           </div>
           <span class="divider"></span>
-          <button class="icon" id="fit" title="Reset camera (R)" aria-label="Reset camera"><i data-icon="Scan"></i></button>
+          <button class="icon" id="fit" title="Reset camera (R)" aria-label="Reset camera"><i data-icon="RotateCcw"></i></button>
           <span class="divider"></span>
           <button id="labels" aria-pressed="true" title="Toggle finger numbers" aria-label="Finger numbers"><i data-icon="Hash"></i><span>Fingers</span></button>
           <span class="divider"></span>
-          <button id="skeleton" aria-pressed="false" title="Toggle skeleton" aria-label="Skeleton"><i data-icon="Bone"></i><span>Skeleton</span></button>
+          <div class="picker">
+            <button id="hand-view" data-menu="hand-menu" aria-label="Hand appearance" aria-expanded="false" title="Change hand appearance without changing the fingering">
+              <i data-icon="Hand"></i><span id="hand-name">Godot</span><i data-icon="ChevronDown"></i>
+            </button>
+            <div class="menu" id="hand-menu" hidden></div>
+          </div>
           <span class="divider"></span>
           <button class="icon" id="expand" title="Expand scene (F)" aria-label="Expand scene" aria-pressed="false"><i data-icon="Maximize"></i></button>
         </div>
@@ -155,6 +165,7 @@
           </div>
           <div id="fingers" role="group" aria-label="Assign hand and finger"></div>
           <button id="pin-current" aria-pressed="false" title="Fix this finger or release the constraint"></button>
+          <button id="toggle-pedal" aria-pressed="false">Pedal on</button>
           <button id="undo-finger" title="Undo last edit">Undo</button>
           <button id="solve-free" class="button primary" title="Keep the pinned fingers and solve all remaining notes (Enter)">Solve free notes</button>
           <button id="score-fingers" class="button" title="Test every finger currently shown">Score fingering</button>
@@ -227,10 +238,20 @@
       <p id="arm-help">Test a smoother wrist path after fingering selection. Both paths include arm reach and effort. Use the Pianist camera to inspect the shoulders and elbows.</p>
       <label class="staff-toggle setting"><input id="mujoco" type="checkbox" checked aria-describedby="mujoco-help">Score passive muscle tension with MuJoCo</label>
       <p id="mujoco-help">Compare each candidate’s wrist and finger poses using 39 MyoHand muscles in this browser. Passive tension at zero activation contributes up to 3 comfort points. Key contacts determine which notes play.</p>
-      <label class="setting">MyoHand scale <output id="scale-label"></output>
+      <div id="mano-import">
+        <button class="button" type="button" id="mano-open"><i data-icon="Hand"></i>Load MANO v1.2 hands</button>
+        <input hidden type="file" id="mano-file" accept=".mano">
+        <p id="mano-info" role="status">Open a local hands.mano file prepared with scripts/prepare_mano.py. Loading changes the 3D view only.</p>
+      </div>
+      <div id="mano-options" hidden>
+        <label class="staff-toggle setting"><input id="mano-solve" type="checkbox" aria-describedby="mano-help">Solve with MANO finger lengths</label>
+        <p id="mano-help">Use the mean hand’s finger lengths for reach and key contacts. MyoHand still supplies the palm, joints, pads and muscles. Choose Capsules in the hand menu to inspect contacts.</p>
+        <p>MANO v1.2 courtesy of the Max Planck Institute for Intelligent Systems.</p>
+      </div>
+      <label class="setting">Hand scale <output id="scale-label"></output>
         <input type="range" name="scale" id="scale" min="80" max="120" step="1" value="100" aria-describedby="scale-help">
       </label>
-      <p id="scale-help">The default 100% uses MyoHand's source hand dimensions, not a population percentile. Scaling changes the lengths and widths of both hands uniformly. The piano and joint-angle limits stay unchanged. This adjusts reach and clearance, not muscle strength, tendon stress or individual anatomy.</p>
+      <p id="scale-help">The default 100% uses the selected source hand dimensions, not a population percentile. Scaling changes the lengths and widths of both hands uniformly. The piano and joint-angle limits stay unchanged. This adjusts reach and clearance, not muscle strength, tendon stress or individual anatomy.</p>
       <div class="dialog-actions">
         <button id="reset" type="button">Reset defaults</button>
         <button class="button primary" type="submit"><i data-icon="RefreshCw"></i><span id="settings-apply">Recompute</span></button>
@@ -323,11 +344,18 @@
     <p>Sideways movement from the preferred angle toward the joint limit. The wrist shows deviation toward the thumb or little finger. The finger hinges and rigid palm have no independent sideways motion.</p>
     <p>The ruler shows measure.count. In 9/8, each count is an eighth note. Bold lines mark measures.</p>
     <h3>Collision · mm</h3>
-    <p>Zero means clear. Warm colors indicate the depth of overlap between simplified hand volumes or penetration below a moving key surface. Ordinary key presses are allowed. Color saturates at 10 mm.</p>
+    <p>Zero means clear. Warm colors show hand contact with another hand region or the opposite forearm, or penetration below a moving key surface. All parts also reports overlap between the two forearms. Ordinary key presses are allowed. Color saturates at 10 mm.</p>
     <p>Stretch and rotation are squared model scores. The motion and overlap values come from the simulated geometry. None of these measurements predicts injury.</p>
   </dialog>
   <dialog id="help-dialog">
     <div class="dialog-title"><div><h2>Guide Fingering</h2><span id="build-info">%BUILD_INFO%</span></div><button class="icon" data-close aria-label="Close"><i data-icon="X"></i></button></div>
+    <h3>Recent changes</h3>
+    <ul>
+      <li>Fingering edits show a simulated result sooner and check nearby alternatives in the background.</li>
+      <li>Edit sustain pedal marks directly in the score and undo changes.</li>
+      <li>Add finger substitutions on held keys and save them in MusicXML.</li>
+      <li>Choose animated hand appearances and optionally load local MANO hand dimensions.</li>
+    </ul>
     <h3>Purpose</h3>
     <p>This app is developed by Carl Witt and serves the purpose of exploring fingerings for music on the piano. Its main purpose is to come up with good suggestions as this can be time consuming when learning a piece.</p>
     <p>However, it is not sophisticated enough to inform beginners or provide a complete usable fingering for a piece of music without review and changes.</p>
@@ -338,10 +366,12 @@
     <p>Drag on the scene to orbit, right-drag to pan and scroll to zoom. Hold Shift over the 3D view and move the mouse left or right without clicking to pause and scrub backward or forward. Shift+scroll up speeds up playback and Shift+scroll down slows it down. On a touch screen use two fingers to zoom or pan. Drag on the piano roll to scrub. Fingers run from 1 (thumb) to 5 (little finger).</p>
     <h3>Edit a fingering</h3>
     <p>Press N to open the score view. Select a notehead or label and type 1–5 to pin that finger. Violet marks your selection. The letter beside the pitch shows the hand. Use the note arrows to step through a chord. Delete, Backspace or 0 releases a pin.</p>
+    <p>Click a finger to pin it. Shift-click another finger of the same hand to add or replace a substitution on the held key. An ordinary click keeps only the selected finger.</p>
+    <p>Pedal on catches a note just after its attack. Inside the bracket, Pedal off releases at the selected note’s end. Click a highlighted Pedal off to remove the release, or the highlighted Pedal on to delete the whole bracket. Undo reverses pedal and pin edits.</p>
     <p>Choose a fingering under Compare to highlight disagreements in gold. Grey labels agree or have no reference finger. Select a note to see both choices. Printed MusicXML digits are a reference; only pins explicitly saved by this app are restored.</p>
     <p>Staff lock assigns the upper staff to the right hand and the lower staff to the left. Turn it off to allow hand changes, then type L or R before a number or tap a hand and finger. Switching the lock recomputes the score and keeps your pins.</p>
     <p>Use Hand L or R (Shift+L or Shift+R) to pin just the hand, even across a locked staff. Choose Solve free notes to pick the finger. A hollow dot marks a hand pin. Plain digits follow the staff. L and R prefixes mark exceptions.</p>
-    <p>Editing a pin automatically solves the free notes and updates playback. Enter or Solve free notes repeats the solve. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers.</p>
+    <p>Editing a pin tests the displayed fingering and checks nearby alternatives in the background. Enter or Solve free notes searches the whole passage. Search and Use best also respect pins. Clear pins restores the original solution. Score fingering tests every displayed finger. An impossible edit leaves the previous replay in place. Red labels identify missed notes and wrong fingers.</p>
     <p>Use Fingering above the piano to play the initial solution, a trial or the MusicXML reference. The solver fills in missing reference fingers. Previewing does not change the sheet or your pins. MusicXML saves the displayed fingerings and pins. MIDI exports measured key presses from the active replay.</p>
     <p>Possible means the model reproduced each attack with its assigned finger and passed the motion checks. Onsets and releases can differ. Impossible means this solver failed under the current settings. Comfort includes stretch, rotation, acceleration, directional transfer, arm movement, estimated joint load and sensitivity to placement. Higher is better. Search tries additional solutions. Best counts only feasible solutions tested here.</p>
     <p>Voices that strike the same key together share one fingering. Among feasible replays, Best prioritizes shared holds, then MIDI error plus the cost of avoidable finger switches on repeated keys, then comfort. MIDI error combines onset, key and sound duration, and velocity deviations beyond one sample or two velocity steps. Lower is better. The line under the score shows sustain. Open Sustain in the fingering report to inspect the timing deduction for short presses and quick changes.</p>

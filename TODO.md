@@ -8,6 +8,7 @@ Export capabilities to get the computed fingerings on page (e.g., as musicxml ex
 
 # Solution
 
+Let's work on the khachaturian etude. I've provided the mxl with gold standard fingerings. First make sure that re-enacting the gold standard fingerings is possible without any collisions especially the forearms.
 
 # Simulation
 

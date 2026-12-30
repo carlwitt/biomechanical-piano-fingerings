@@ -41,6 +41,42 @@ Notes:
 - A long piece takes a while to solve. Start with a few bars.
 - Imported scores open in the sheet-music browser. You can pin certain notes to certain fingers if you want, and the solver will try to find a fingering that includes these decisions.
 
+### Animated hands
+
+Open [Contrary motion](http://127.0.0.1:5173/#piece=hands) and press **Play**. Use **Hand appearance** (the hand icon beside the finger numbers) to switch between **Godot XR** (default), **Capsules** and **Skeleton**. All three are available offline.
+
+Switching hands keeps the camera, playback position, fingering and contact simulation unchanged. The [renderer](src/view/skin.ts) follows MyoHand's joints and stretches the Godot mesh along each bone to match the selected finger lengths. Use **Capsules** to check physical contacts. A visible fingertip can brush or pass through a key.
+
+The Godot mesh is CC0. See [NOTICE](NOTICE) for credits. The prepared [godot.json](src/view/skins/godot.json) is sufficient to build the app. To regenerate it, download [hand_r.gltf](https://raw.githubusercontent.com/GodotVR/godot-xr-tools/6fc5361db295c12b5e51ee5b9fee09751a4458e7/addons/godot-xr-tools/hands/model/hand_r.gltf) and use Python with NumPy installed.
+
+```sh
+python3 scripts/prepare_skins.py hand_r.gltf
+node --test tests/skin.test.ts
+```
+
+The conversion uses the Godot rig weights to fit the right hand to MyoHand. The left hand is mirrored at playback. The mesh contains no MANO data.
+
+### Local MANO v1.2 hands
+
+With your own MANO v1.2 distribution in `mano_v1_2/`, run the following from the project root using Python with NumPy installed.
+
+```sh
+python3 scripts/prepare_mano.py
+npm run dev
+```
+
+Open [Contrary motion](http://127.0.0.1:5173/#piece=hands) and press **Play**. The local development app automatically adds **MANO** to the hand menu when `output/hands.mano` is present. The standalone HTML keeps the model separate. In that version, select **Model settings → Load MANO v1.2 hands**, choose the prepared file and close the dialog.
+
+- Choose **MANO** in the hand menu to compare its appearance with the included hands without changing the fingering.
+- Set **Finger lengths** to **MANO** to solve again. On a smaller screen, select **Model settings → Solve with MANO finger lengths → Recompute**. The previous fingering becomes a comparison in the sheet and **Fingering report**. Gold marks changed assignments. Selecting the previous fingering for playback tests those assignments with the currently selected dimensions.
+- **Contrary motion** uses the same finger pattern in both hands and holds the pedal across six attacks per hand. At 100% scale the MyoHand solution used 1–3–5–4–2–1 and MANO used 1–2–4–3–2–1. Both passed the contact and motion checks. Each key released within one 360 Hz sample of the next strike in that hand.
+
+The [renderer](src/view/mano.ts) applies pose corrections and linear blend skinning to the two mean meshes, fitting the palm and segments to the simulated hand. The optional [length profile](src/engine/mano.ts) measures the first two links between joint centers and estimates the last link from the most distant vertex dominated by the distal joint, less the pad radius. It averages the mirrored hands. The profile drives the planner, inverse kinematics, replay and stretch reference. On short passages up to 12 seconds the solver can also try adjacent fingers in a missed chord.
+
+This experiment retains MyoHand’s knuckle bases, hinge axes, limits, contact radii and muscle parameters. The 360 Hz keyboard and collision checks use the fitted capsules. The visible skin can brush or pass through a key even when those checks pass. Use the capsule view to inspect a questionable contact.
+
+MANO is courtesy of the Max Planck Institute for Intelligent Systems. Keep the distribution and converted file local and follow the included `mano_v1_2/LICENSE.txt`. Neither is part of the Apache-licensed app or the standalone build. To check a local installation, run `node --test tests/mano.test.ts` and, after building, `node tests/mano.browser.mjs`.
+
 ## Guiding principle for good fingering
 
 The program attempts to find ergonomic fingerings that produce sound as similar as possible to the input. There's potential here for refinement because real pianists intuitively know where the text should be followed literally and where compromises are acceptable. There's currently no selective playback fidelity, the program tries to reproduce the input as close as possible.
@@ -78,8 +114,8 @@ The little finger aims 24 mm back to limit drift during holds. The other
 contacts can adjust as the wrist moves.
 
 The browser worker loads [MyoHand](src/engine/myohand-muscles.xml) into
-MuJoCo WebAssembly locally for each solve. The same model evaluates the
-candidate paths, edits and alternatives. The batch JSON includes peak
+MuJoCo WebAssembly locally and reuses it across solves, edits and
+alternatives. Cancelling an active solve stops its worker. The batch JSON includes peak
 passive tension and its location. You can turn this comparison off
 in **Model settings**. The batch simulator and video renderer use it by default.
 
@@ -107,6 +143,8 @@ The CSV shows per-attack estimates. Contact readings come from the pad or capsul
 
 [Inspect pedal changes on the score](dist/index.html#piece=clair&bars=29-30) and export the press timings from the replay.
 
+In sheet music, select a note and click **Pedal on** beside **Pin**. The pedal catches the note about 40 ms after the attack, sooner for a short key hold. Click the highlighted **Pedal on** again to delete the entire region. Inside the bracket, **Pedal off** moves the release to the selected note’s written end. Clicking the highlighted release removes that stop and extends the hold to the next press or the end of the piece. **Undo** reverses pedal and pin edits in order. Playback and exports update without changing the measured key releases.
+
 The pedal line follows the score, piano roll and stress plots. The illuminated Sustain label indicates the current state. Select a bracket on the score to seek to its press. Open **Pedal** in the fingering report to inspect the down and up times, preceding lift, interval between presses and timing flags. Select a row to jump to the press or save a separate CSV. The note CSV also records the pedal state and press number at each measured strike.
 
 The app preserves the supplied timing. MIDI output writes sustain (CC64), sostenuto (CC66) and soft (CC67) on both hand channels. MusicXML export uses [pedal directions](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/pedal/) and [damper playback instructions](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/sound/). Closely spaced changes share a printed retake. A separate [offset](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/offset/) keeps the actual lift in the exported score. A written change at a single instant provides no measured gap.
@@ -121,6 +159,8 @@ When every attack has a written fingering, the app opens **Reference** playback 
 
 The local reader accepts partwise UTF-8 `.musicxml` and `.xml` and compressed `.mxl` scores. It reads multiple parts, staves, voices, chords, rests, ties, chromatic transposition, tempo, note dynamics and basic sustain. One attack per tied chain is editable. The first numeric [MusicXML fingering](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/fingering/) on each attack forms part of a single reference fingering, not a solver constraint. Guide Fingering exports every displayed digit. Nonprinting XML comments preserve cross-staff hand choices and explicitly saved pins. If another editor strips the comments, the remaining digits are references only.
 
+For a **finger substitution**, click the attacking finger and Shift-click a different finger of the same hand. The sheet shows both digits, e.g. **2–3**. Shift-click replaces the second digit, or pins the first if none is pinned. A plain click replaces the pair with one finger. MusicXML stores the second digit as `<fingering substitution="yes">3</fingering>`. The simulator attempts the exchange near the middle of the hold and checks that pressure passes to the second finger without a new attack. A short or obstructed hold can fail even under sustain.
+
 Ties resolve independently in each voice. Coincident non-grace attacks on the same sounding pitch then share one key, using the strongest velocity and latest release. Later attacks remain distinct even if a previous note still rings. A pin on either copy controls the shared event. An explicit fingering takes priority over a suggestion, with the first in score order breaking ties. The comparison measures any missing sustain through the longer voice, stopping at a genuine reattack and ignoring errors up to one simulation sample. Shorter holds remain inspectable.
 
 [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay) engraves the original score on one scrollable system. MusicXML export updates the technical fingering marks. Playback follows written order once. Repeat navigation and ornament realization are outside this iteration, grace timing is approximate and pitches must be whole semitones. MusicXML input is limited to 8 MB uncompressed and 40,000 pitched elements.
@@ -130,14 +170,16 @@ For MIDI, the app generates a two-staff score from the planned hands, using the 
 ## Playback and inspection
 
 - Use **Fingering** above the piano on the left to play the initial solution, a tested trial or the MusicXML **Reference**. Fully fingered passages use the same coordinated reference replay as a full import. Missing reference fingers are solved automatically. A preview changes the 3D hands, sound, timeline and replay report without changing your sheet edits or pins. Select the trial named beside **Sheet** to return to it.
-- Pinning, unpinning or undoing an edit automatically solves the free notes. A newer edit supersedes a pending solve. If a fingering is impossible, the previous replay remains active and the app shows the reason.
-- Drag to orbit, right-drag to pan and scroll to zoom. The camera menu on the right sits beside the finger numbers, skeleton and expand controls. Outside sheet music, **R** resets the view. **F** expands the scene.
+- Pinning a finger tests the displayed fingering first. A playable edit stays on screen even if it has contact warnings. If the pin conflicts with another digit in the chord, the planner can move nearby free fingers. An impossible edit leaves the previous replay active.
+- After a short pause, the app checks up to two alternatives within two attacks on either side of the edit in the affected hand. Choose **Use best fit** or **Use best** to accept a better suggestion. A new edit or pedal change cancels the comparison. Choose **Solve free notes** or press Enter to search across the passage.
+- Undo and repeated edits can reuse recent replays for the same passage and settings. The sheet keeps up to six pin configurations covering at most 90 seconds of replay in total. The worker reuses unchanged joint trajectories, clean collision checks and key contact geometry. It still tracks key return, strikes, releases and physical handoffs through the whole passage at 360 Hz.
+- Drag to orbit, right-drag to pan and scroll to zoom. The curved arrow resets the current camera view; the four corners expand the scene. Outside sheet music, use **R** to reset and **F** to expand or restore.
 - Hold **Shift** over the 3D view and move the mouse left or right without clicking to pause and scrub backward or forward. Each pixel moves one 360 Hz sample. **Shift + scroll** up or down steps through playback speeds from 0.25× to 2× without zooming.
 - Playback, note labels and reports use **bar · count**. Counts follow the written denominator, so 9/8 has nine eighth-note counts. Click the position to enter a bar, a bar and count (e.g. `15 3.5`), or a precise time such as `0:16.55` for motion inspection.
 - Scrub in the piano roll or step through attacks with the arrow keys. On long pieces, the narrow slider above the roll seeks through the entire file. Outside sheet music, **L** loops. **M** mutes. Playback speed leaves the exported timing unchanged.
 - Selecting an adjacent note moves the 3D hand through the recorded motion over one second in either direction. The score selects the destination immediately. Notes at the same onset share one pose. During playback the score follows the music horizontally and keeps your vertical scroll position.
-- Mint represents the left hand and orange the right. Fingers are numbered from thumb (1) to little finger (5). The skeleton toggle reveals the links underneath the hand shells.
-- Open **Model settings** to solve again for one hand or change the **MyoHand scale**. Both hands scale independently of the piano.
+- Mint represents the left hand and orange the right. Fingers are numbered from thumb (1) to little finger (5). Choose **Hand appearance → Skeleton** to see the joints and links.
+- Open **Model settings** to solve again for one hand or change the **Hand scale**. Both hands scale independently of the piano.
 - In sheet music, choose **Compare → MusicXML** to compare the displayed fingering with the printed one. You can also compare with the initial solution, a tested trial or another candidate in a passage preview. Gold highlights a different hand or finger. Translucent grey means the choices agree or one is unspecified. Select a note to see both choices. Comparing never changes pins or playback.
 - **Fingering report** shows the computed replay plan beside the selected reference (MusicXML by default). Filter to conflicts and select a row to open the exact note in the score. With no reference, the filter isolates missed notes, extra strikes and sounding duration differences above 100 ms. The CSV retains the planned and played fingers, timing, velocity, contact and transfer measurements.
 - **Contact checks** can fail even when every note matches. Pressure can move an unintended key without reaching the 68% strike threshold. The report groups consecutive 360 Hz samples by key and failure type. Select a contact to inspect the deepest press or the weakest point of a shallow hold. The finger and any other key it was holding are measured at that moment. Thumb nail edges at crossings are allowed.
@@ -152,6 +194,8 @@ The five traces use **measure.count**. In 9/8 the grid counts eighth notes, with
 
 The six maps show both hands from above. Each uses the same fixed layout so you can follow a segment while the hand moves in 3D. Each hand has 17 selectable regions. The three thumb segments start at the CMC, MCP and IP joints. The other fingers use MCP, PIP and DIP joints from base to tip. The last two regions are the palm and wrist.
 
+The finger knuckles (MCP) and thumb base (CMC) can bend and spread, but cannot twist independently. The finger PIP and DIP joints and the thumb MCP and IP joints bend about a single axis each. These axes are tilted, so a bend can look sideways from the camera.
+
 - **All parts · peaks** shows the largest magnitude for each measurement across both hands. The two traces in each row show the peak on each hand separately. Different measurements can peak on different parts.
 - Hover over a segment to preview its six readings. Click it, tap it or use the part selector to follow that part across all traces. Click it again to return to the overview.
 - Scrub the plots to inspect a pose. **1 s** zooms around the playhead. The thin slider above the maps navigates the full recording. **Shift + ← / →** pauses and moves by one simulation sample, about 2.78 ms. Time and acceleration always refer to the original performance speed.
@@ -164,7 +208,7 @@ The six maps show both hands from above. Each uses the same fixed layout so you 
 | Transfer, 0–100 | The last 120 ms of acceleration and braking. Acceleration perpendicular to the joint’s bending plane has four times the weight in squared acceleration. Palm and wrist use the wrist flexion axis. A score of 50 corresponds to a weighted RMS of 20 m/s². [Details and controls](research/transfer.md) |
 | Bend angle, degrees | Local flexion about the modeled bending axis is positive. Extension is negative and violet. A straight joint reads zero. The plot spans −75° to 90°. |
 | Rotation, 0–100 | A model score for sideways rotation from each base joint’s preferred yaw toward its limit in that direction. Pure hinges have no sideways rotation. |
-| Collision, mm | Maximum geometric penetration of each region into another hand region or below the displaced key surface. The target is zero. Color saturates at 10 mm and the trace at 21 mm. Numerical readings retain larger values. |
+| Collision, mm | Maximum penetration into another hand region, the opposite forearm or the displaced key surface. **All parts · peaks** also reports contact between the two forearms, which has no hand region to color. The target is zero. Color saturates at 10 mm. Numerical readings retain larger values. |
 
 Stretch and rotation use the squared fraction of the defined range, clipped to 0–1 and multiplied by 100. They are experimental proxies. The wrist reports flexion and sideways deviation. Wrist stretch and rigid palm bend and rotation read zero. Inactive hands are dimmed. A heatmap shows the current sample while the traces preserve brief peaks when several samples fit into one screen pixel.
 
@@ -186,7 +230,7 @@ does not exhaust the search.
 
 ### Dimensions and approximations
 
-**MyoHand scale** is a uniform geometric multiplier of the source hand model, not a population percentile. The default 100% uses MyoHand's source dimensions. Scaling changes lengths and widths, including finger links and contact radii, on both hands. The piano dimensions and joint-angle limits do not change. Scaling therefore changes reach and clearance; it does not calibrate individual anatomy, muscle strength or tendon stress.
+**Hand scale** is a uniform geometric multiplier of the source hand model, not a population percentile. At 100% the app uses the source dimensions of the selected profile. Scaling changes lengths and widths, including finger links and contact radii, on both hands. The piano dimensions and joint-angle limits do not change. Scaling therefore changes reach and clearance; it does not calibrate individual anatomy, muscle strength or tendon stress.
 
 The [keyboard contact tests](tests/piano.test.ts) include a 110% left hand holding C3–G3–C4 with 5–2–1. The fingertips start 70, 110 and 40 mm from the lip. The wrist slides 40 mm toward the player and back while the index stays between F♯3 and G♯3. This tests a prescribed grip, not the planner's ability to find it.
 
@@ -194,7 +238,7 @@ The model uses millimetres. X increases toward treble, Y points upward, and Z po
 
 The model uses 150 mm exposed natural keys, a 0.95 mm gap, 12.5 × 95 mm sharps, 12 mm sharp height, 10 mm natural dip, 8 mm sharp dip and a common pivot 245 mm behind the keyboard lip. These are representative dimensions and modelling choices. Compare [key dimensions in a full-size example](https://www.dreamplaypianos.com/product-information) and [the regulation measurements in Tools and Materials](https://www.lutterworth.com/wp-content/uploads/extracts/pianos-ch1.pdf).
 
-The joint axes, limits, landmark positions and native contact shapes come from the free [MyoSim MyoHand model](https://github.com/MyoHub/myo_sim/blob/main/myo_sim/models/arm/README_hand.md) under [Apache 2.0](research/LICENSE-MyoSim). The left hand is reflected from the right. The viewer adds simplified collision volumes and hand shells. See [five silent substitution probes](research/silent-substitution.md) for a limitation of the single-finger assignment model.
+The joint axes, limits, landmark positions and native contact shapes come from the free [MyoSim MyoHand model](https://github.com/MyoHub/myo_sim/blob/main/myo_sim/models/arm/README_hand.md) under [Apache 2.0](research/LICENSE-MyoSim). The left hand is reflected from the right. The viewer adds simplified collision volumes and hand shells. See [five silent substitution probes](research/silent-substitution.md) for the physical handoff checks and limitations.
 
 ### MyoArm and MyoTorso
 
@@ -206,7 +250,7 @@ The arm score includes acceleration of upper-arm and forearm midpoints weighted 
 
 For the winning fingering, the extra trial distributes part of the wrist smoothing over four control intervals in each direction using the arm masses. Finger IK and collision projection still run on each pass. For excerpts up to twelve seconds the solver can retry at a quarter of the smoothing strength. The solver replays the keyboard and compares feasibility, shared holds, MIDI fidelity and ergonomics in order. Disabling the trial keeps reach checks and arm scoring active. Run `npm run compare:arms` for a paired comparison with the same fingering in both runs.
 
-Wrist coupling is positional. Forearm pronation follows hand roll around a nominal piano posture. The hand retains its own orientation coordinates. During two-hand refinement, each hand clears a conservative envelope around the opposite forearm, cuff and elbow. The replay refits both arms and checks the rendered hand and arm poses at 360 Hz. Remaining overlaps count as collisions. Other upper-body collisions, muscle activation, tendon forces, dynamic balance and contact between samples remain unverified. These checks cannot certify human playability.
+Wrist coupling is positional. Forearm pronation follows hand roll around a nominal piano posture. The hand retains its own orientation coordinates. At a forearm crossing, the solver raises one elbow through shoulder rotation and elevation while fitting the same wrist target. A free wrist can rise with the elbow between key contacts. Two-hand refinement checks each hand against the opposite forearm, cuff and elbow and separates the two forearms. The replay refits both arms and checks the rendered poses at 360 Hz. Remaining overlaps count as collisions. Other upper-body collisions, muscle activation, tendon forces, dynamic balance and contact between samples remain unverified. These checks cannot certify human playability.
 
 ### Paired arm check
 

@@ -9,7 +9,8 @@ export const PALM = 15,
   WRIST = 16
 export const LEFT_FOREARM = -2, RIGHT_FOREARM = -3
 export const armRadius = { elbow: 34, forearm: 32, wrist: 18, cuff: 20 }
-export type Forearms = Partial<Record<Side, { wrist: Point; elbow: Point }>>
+type Forearm = { wrist: Point; elbow: Point }
+export type Forearms = Partial<Record<Side, Forearm>>
 export type Capsule = { region?: 'nail' | 'link'; id: number; a: Point; b: Point; r: number }
 export type Pair = { s: number; t: number; x: number; y: number; z: number }
 const pair: Pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
@@ -46,13 +47,42 @@ export function segmentDistance(a: Point, b: Point, c: Point, d: Point, out = pa
   return Math.sqrt(out.x * out.x + out.y * out.y + out.z * out.z)
 }
 
+function sleeveRadius(u: number) {
+  return Math.max(armRadius.cuff, armRadius.wrist + (armRadius.forearm - armRadius.wrist) * Math.min(1, u))
+}
+
+// With nearly parallel sleeves the closest centerlines can be at the
+// cuffs while the wider elbow ends overlap. Test both ends separately.
+const endPair: Pair = { ...pair }
+export function forearmGap(left: Forearm, right: Forearm, out = pair) {
+  const d = segmentDistance(left.wrist, left.elbow, right.wrist, right.elbow, out)
+  let gap = d - sleeveRadius(out.s) - sleeveRadius(out.t)
+  const joint = armRadius.elbow
+  if (d >= 2 * joint) return gap
+  const a = segmentDistance(left.elbow, left.elbow, right.wrist, right.elbow, endPair)
+  const leftGap = a - joint - (endPair.t === 1 ? joint : sleeveRadius(endPair.t))
+  if (leftGap < gap) {
+    gap = leftGap
+    endPair.s = 1
+    Object.assign(out, endPair)
+  }
+  const b = segmentDistance(left.wrist, left.elbow, right.elbow, right.elbow, endPair)
+  const rightGap = b - joint - (endPair.s === 1 ? joint : sleeveRadius(endPair.s))
+  if (rightGap < gap) {
+    gap = rightGap
+    endPair.t = 1
+    Object.assign(out, endPair)
+  }
+  return gap
+}
+
 // Enclose the tapered sleeve and cuff using the widest cross-section
 // reachable by each hand capsule, including its rounded ends.
 export function forearmContacts(
   bodies: Capsule[], arms: Forearms, margin: number,
   visit: (body: Capsule, contact: Pair, distance: number, overlap: number) => void,
 ) {
-  const { cuff, wrist: start, forearm: end, elbow: joint } = armRadius
+  const joint = armRadius.elbow
   for (const b of bodies) {
     const arm = b.id < PARTS ? arms.right : arms.left
     if (!arm) continue
@@ -68,7 +98,7 @@ export function forearmContacts(
     const length = Math.hypot(dx, dy, dz)
     const along = (p: Point) => (p.x - wrist.x) * dx + (p.y - wrist.y) * dy + (p.z - wrist.z) * dz
     const far = (Math.max(along(b.a), along(b.b)) / length + reach) / length
-    const radius = Math.max(cuff, start + (end - start) * Math.min(far, 1))
+    const radius = sleeveRadius(far)
     if (d < radius + reach) visit(b, pair, d, radius + reach - d)
     if (far * length > length - joint) {
       const dist = segmentDistance(b.a, b.b, elbow, elbow)
@@ -211,9 +241,15 @@ export function collisions(
   const native = poses.flatMap(p => p.native ?? [])
   nativePairs(native, check)
   const shell = fingertipBodies(bodies, native)
-  if (arms) forearmContacts(shell, arms, 0, (body, _, __, mm) => {
-    if (mm > .01) record(body.id, body.id < PARTS ? RIGHT_FOREARM : LEFT_FOREARM, mm)
-  })
+  if (arms) {
+    forearmContacts(shell, arms, 0, (body, _, __, mm) => {
+      if (mm > .01) record(body.id, body.id < PARTS ? RIGHT_FOREARM : LEFT_FOREARM, mm)
+    })
+    if (arms.left && arms.right) {
+      const gap = forearmGap(arms.left, arms.right)
+      if (gap < -.01) record(LEFT_FOREARM, RIGHT_FOREARM, -gap)
+    }
+  }
   keyPenetrations(shell, depths, (body, key, _, mm) => record(body.id, -key.pitch, mm))
 }
 export function keyPenetrations(

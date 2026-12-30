@@ -27,12 +27,12 @@ export function barTimes(score: Score, notation: Notation) {
 // Keep one set of original attack IDs across every page, passage and edit.
 // Never concatenate independently simulated performances into a MIDI replay.
 export function scoreBook(score: Score) {
-  const source = notationFor(score, {})
+  let source = notationFor(score, {})
   if (source.barQuarters.length < 2) throw Error('No measures found in the score.')
-  const crop = indexMeasures(source)
+  let crop = indexMeasures(source)
   const times = barTimes(score, source)
   const labels = times.slice(1).map((_, i) => score.barNumbers?.[i] ?? String(i + 1))
-  const end = scoreEnd(score)
+  let end = scoreEnd(score)
   const fingers: PinMap = { ...source.pins, ...source.fingers }
   const pins: PinMap = { ...source.pins }
   const completed = new Set<number>()
@@ -102,7 +102,36 @@ export function scoreBook(score: Score) {
       barNumbers: labels.slice(first, last + 1),
     }
   }
-  function remember(active: Score, draft: PinMap, fixed: PinMap, played: FingeringMap) {
+  function rememberPedal(active: Score, range?: Range) {
+    if (!active.pedalEdited && !score.pedalEdited) return
+    const start = range ? times[range.first] : 0
+    const stop = range && range.last < labels.length - 1 ? times[range.last + 1] : end
+    const previous = score.pedal ?? []
+    const pedal = (active.pedal ?? []).map(p => ({ ...p, start: p.start + start, end: p.end + start }))
+    // Join clipped edges back to the original hold, not to a new retake.
+    const before = previous.filter(p => p.start < start - 1e-8)
+    const after = previous.filter(p => p.end > stop + 1e-8)
+    const incoming = before.at(-1)
+    if (incoming && incoming.end >= start) {
+      if (active.pedalCut?.start && pedal.length) pedal[0] = { ...before.pop()!, end: pedal[0].end }
+      else before[before.length - 1] = { ...incoming, end: start }
+    }
+    if (after.length && after[0].start <= stop) {
+      if (active.pedalCut?.end && pedal.length) pedal.at(-1)!.end = after.shift()!.end
+      else after[0] = { start: stop, end: after[0].end }
+    }
+    const combined = [...before, ...pedal, ...after]
+    if (combined.length === previous.length && combined.every((p, i) =>
+      Math.abs(p.start - previous[i].start) < 1e-8 && Math.abs(p.end - previous[i].end) < 1e-8)) return
+    const next = { ...score, pedal: combined, pedalEdited: true }
+    const notation = notationFor(next, {})
+    crop = indexMeasures(notation)
+    source = notation
+    score = next
+    end = scoreEnd(score)
+  }
+  function remember(active: Score, draft: PinMap, fixed: PinMap, played: FingeringMap, range?: Range | null) {
+    if (range !== null) rememberPedal(active, range)
     for (const { id } of active.notes) {
       if (fixed[id]) pins[id] = fixed[id]
       else delete pins[id]
@@ -116,11 +145,11 @@ export function scoreBook(score: Score) {
     return markedXML(notationFor(score, choices), fingers, false, pins)
   }
   return {
-    score,
+    get score() { return score },
     labels,
     times,
-    end,
-    source,
+    get end() { return end },
+    get source() { return source },
     page,
     excerpt,
     remember,

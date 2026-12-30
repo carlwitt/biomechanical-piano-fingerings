@@ -5,6 +5,9 @@ import { HZ } from '../engine/simulate.ts'
 import type { Result } from '../engine/simulate.ts'
 import { sides } from '../engine/types.ts'
 import type { Point } from '../engine/types.ts'
+import { defaultSurface, handSkin, type Surface } from './skin.ts'
+import { manoSkin } from './mano.ts'
+import type { Mano } from '../engine/mano.ts'
 import { buildBody, buildHand, buildInstrument } from './models.ts'
 
 export type CameraView = 'Perspective' | 'Overhead' | 'Side' | 'Keyboard' | 'Pianist'
@@ -69,6 +72,20 @@ export function createScene(container: HTMLElement) {
   let result: Result | undefined, t = 0, w = 0, h = 0
   let preview = 0
   let showNumbers = true, skeleton = false
+  type Pair = Record<'left' | 'right', ReturnType<typeof handSkin>>
+  const surfaces: Partial<Record<Surface, Pair>> = {}
+  let skins: Pair | undefined
+  function surface(name: Surface, model?: Mano) {
+    if (skins) scene.remove(skins.left.mesh, skins.right.mesh)
+    skeleton = name === 'Skeleton'
+    if (name === 'MANO' && model)
+      surfaces.MANO ??= { left: manoSkin(model.left, 'left'), right: manoSkin(model.right, 'right') }
+    if (name === 'Godot')
+      surfaces.Godot ??= { left: handSkin('left'), right: handSkin('right') }
+    skins = surfaces[name]
+    if (skins) scene.add(skins.left.mesh, skins.right.mesh)
+    draw()
+  }
   let preset: CameraView = 'Perspective'
   let manual = false
   const v = new T.Vector3()
@@ -86,8 +103,13 @@ export function createScene(container: HTMLElement) {
     const occupied: { x: number; y: number }[] = []
     for (const [i, side] of sides.entries()) {
       const motion = result.motions.find(m => m.side === side)
-      const pose = motion && poseAt(motion, t)
-      hands[side](pose, skeleton)
+      const hand = skins?.[side]
+      const pose = motion && poseAt(motion, t, hand?.rotations)
+      if (hand) {
+        hand.mesh.visible = !!pose
+        if (pose) hand.update(pose)
+      }
+      hands[side](hand ? undefined : pose, skeleton)
       for (const [j, number] of numbers[i].entries()) {
         number.hidden = !pose || !showNumbers
         if (!pose || !showNumbers) continue
@@ -102,7 +124,8 @@ export function createScene(container: HTMLElement) {
         number.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)'
         number.style.setProperty('--leader', Math.max(0, pos.y - y - 15) + 'px')
         number.classList.toggle('active', result.strikes.some(n =>
-          n.side === side && n.finger === j + 1 && n.start - .002 <= t && n.end > t))
+          n.side === side && (n.takeover !== undefined && t >= n.takeover ? n.substitution : n.finger) === j + 1 &&
+          n.start - .002 <= t && n.end > t))
       }
     }
     renderer.render(scene, camera)
@@ -123,7 +146,7 @@ export function createScene(container: HTMLElement) {
     const dist = field / (2 * Math.tan(camera.fov * Math.PI / 360))
     controls.maxDistance = Math.max(3600, dist * 1.4)
     if (pianist) controls.target.set(0, 117, 140)
-    else controls.target.set(mid, 13, -43)
+    else controls.target.set(mid, 13, view !== 'Keyboard' ? 0 : -43)
     camera.position.copy(controls.target).addScaledVector(
       (pianist ? new T.Vector3(.74, .59, -1) : side ? new T.Vector3(.88, .43, .46) : top ? new T.Vector3(0, 1, .0001) :
         new T.Vector3(.054, .84, .54)).normalize(), dist)
@@ -143,6 +166,7 @@ export function createScene(container: HTMLElement) {
   controls.addEventListener('start', () => { manual = true })
   new ResizeObserver(resize).observe(container)
   resize()
+  surface(defaultSurface)
   return {
     load(data: Result, keepView = false) {
       cancelAnimationFrame(preview)
@@ -169,7 +193,7 @@ export function createScene(container: HTMLElement) {
       preview = requestAnimationFrame(frame)
     },
     numbers(value: boolean) { showNumbers = value; draw() },
-    skeleton(value: boolean) { skeleton = value; draw() },
+    surface,
     fit,
   }
 }

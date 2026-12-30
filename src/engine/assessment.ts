@@ -7,7 +7,8 @@ import type { Result } from './simulate.ts'
 import { pitchName, requiredHand, type FingeringMap } from './types.ts'
 
 export function choicesOf(result: Result): FingeringMap {
-  return Object.fromEntries(result.solution.assignments.map((n) => [n.id, { side: n.side, finger: n.finger }]))
+  return Object.fromEntries(result.solution.assignments.map((n) => [n.id, { side: n.side, finger: n.finger,
+    ...(n.substitution && { substitution: n.substitution }) }]))
 }
 
 // This score is a reproducible relative comparison, without a medical
@@ -17,6 +18,7 @@ export function assess(r: Result) {
   const exceptions = new Map(r.solution.assignments.filter(n => n.handPin).map(n => [n.id, n.handPin]))
   let wrong = 0
   let wrongHand = 0
+  let missedChanges = 0
   const failed: number[] = []
   r.quality.pairs.forEach((hit, i) => {
     const n = r.score.notes[i],
@@ -28,6 +30,9 @@ export function assess(r: Result) {
     } else if (!hit || !goal || goal.finger !== hit.finger || goal.side !== hit.side) {
       failed.push(n.id)
       if (hit) wrong++
+    } else if (goal.substitution && hit.substitution !== goal.substitution) {
+      failed.push(n.id)
+      missedChanges++
     }
   })
   const errors: string[] = []
@@ -36,6 +41,7 @@ export function assess(r: Result) {
   if (r.quality.extra.length) errors.push(r.quality.extra.length + ' extra')
   if (wrong) errors.push(wrong + ' wrong finger')
   if (wrongHand) errors.push(wrongHand + ' wrong hand')
+  if (missedChanges) errors.push(missedChanges + ' failed finger substitution')
   if (!r.body.summary.reachable) errors.push('arm reach exceeded')
   if (!r.viability.collisionFree) errors.push('collision')
   if (!r.viability.accelerationBounded) errors.push('acceleration over limit')

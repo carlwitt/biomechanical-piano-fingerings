@@ -84,7 +84,7 @@ export function handoffs(notes: Note[], pairs: (Strike | null)[], scale: number)
     const hit = pairs[i]
     return hit ? [{ ...note, side: hit.side, finger: hit.finger, hit }] : []
   }))
-  let loss = 0, count = 0, changes = 0, transitions = 0
+  let loss = 0, count = 0, changes = 0, transitions = 0, supportGap = 0
   for (const side of sides) {
     let previous: typeof groups[number] = []
     for (const group of groups) {
@@ -92,17 +92,23 @@ export function handoffs(notes: Note[], pairs: (Strike | null)[], scale: number)
       if (!hand.length) continue
       if (previous.length === 1 && hand.length === 1) {
         const [from] = previous, [to] = hand
-        loss += legatoCost(from, to, to.hit.start - from.hit.end)
+        const gap = to.hit.start - from.hit.end
+        const cost = legatoCost(from, to, gap)
+        // The estimate can penalize a stretch even with continuous support.
+        // Track the actual excess release separately for interactive edits.
+        if (cost > 0) supportGap = Math.max(supportGap, gap - Math.max(0, to.start - from.end))
+        loss += cost
         count++
       }
       if (previous.some(p => hand.some(n => p.pitch === n.pitch))) {
         changes += fingerChanges(previous, hand, scale)
         transitions++
       }
-      previous = hand
+      previous = hand.map(n => n.hit.substitution ? { ...n, finger: n.hit.substitution } : n)
     }
   }
   return {
+    supportGap,
     legatoPenalty: Math.min(8, Math.sqrt(loss / Math.max(1, count))),
     fingerChangePenalty: changes / Math.max(1, transitions),
   }

@@ -33,3 +33,7 @@ MUJOCO_LOG.TXT
 
 # Local simulation exports
 /output/
+
+# Local MANO distribution and converted meshes
+/mano_v1_2/
+*.mano

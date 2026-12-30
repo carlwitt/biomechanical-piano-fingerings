@@ -205,6 +205,7 @@ export function alternatives(load: (result: Result, index: number, pins: PinMap,
   }
   return {
     reset,
+    get previewing() { return previewing },
     open(result: Result, index: number, time: number, pins: PinMap) {
       if (source && !previewing && (result !== source.result || JSON.stringify(pins) !== JSON.stringify(source.pins)))
         reset()

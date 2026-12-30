@@ -1,8 +1,9 @@
 import { Matrix3, Quaternion, Vector3 } from 'three'
+import { forearmGap } from './collisions.ts'
 import { DOF } from './hand.ts'
 import { HZ, RATE, type HandMotion } from './motion.ts'
 import { upper } from './myo-upper.ts'
-import { clamp, sides, type Side } from './types.ts'
+import { clamp, sides, smooth, type Side } from './types.ts'
 
 // L5 registration to the key lip in mm. Keep the bench fixed across replays.
 export const seat = new Vector3(0, -95, 450)
@@ -93,8 +94,40 @@ function wristAt(m: HandMotion, i: number) {
   return { point: new Vector3().fromArray(m.frames!, k), roll: m.frames![k + 3] }
 }
 
+type ArmSample = Omit<ReturnType<typeof fitArm>, 'joints'>
+type ElbowLifts = Record<Side, Float64Array>
+
+// Keep one over/under order through a crossing. Favor the higher arm and
+// the one with more leverage: a 100 mm elbow rise moves the sleeve at
+// the closest point by about 100 times its fraction from the wrist.
+function elbowLifts(left: ArmSample[], right: ArmSample[]) {
+  const count = left.length
+  let lifts: ElbowLifts | undefined
+  const pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
+  const ramp = Math.round(.3 * RATE)
+  for (let i = 0; i < count; i++) {
+    const start = i
+    let preference = 0, depth = 0
+    while (i < count) {
+      const gap = forearmGap(left[i], right[i], pair)
+      if (gap > 3) break
+      preference += (3 - gap) * (pair.y + 100 * (pair.s - pair.t))
+      depth = Math.max(depth, -gap)
+      i++
+    }
+    if (!depth) continue
+    lifts ??= { left: new Float64Array(count), right: new Float64Array(count) }
+    const path = preference > 0 ? lifts.left : lifts.right
+    for (let j = Math.max(0, start - ramp); j < Math.min(count, i + ramp); j++) {
+      const weight = smooth(1 - Math.max(0, start - j, j - i + 1) / ramp)
+      path[j] = Math.max(path[j], weight * Math.min(1, (depth + 3) / 35))
+    }
+  }
+  return lifts
+}
+
 export const reachTolerance = 1 // mm at the wrist hinge
-export function upperBody(motions: HandMotion[], duration: number) {
+export function upperBody(motions: HandMotion[], duration: number, plannedLifts?: ElbowLifts) {
   const count = Math.round(duration * RATE) + 1
   const spine = new Float32Array(count * 3)
   const arms: Partial<Record<Side, Float32Array>> = {}
@@ -139,6 +172,17 @@ export function upperBody(motions: HandMotion[], duration: number) {
     spine.set(mean, i * 3)
   }
   const bases = path.map((_, i) => torsoPose(Array.from(spine.subarray(i * 3, i * 3 + 3))))
+  const fitted: Partial<Record<Side, ArmSample[]>> = {}
+  for (const m of motions) {
+    let last: number[] | undefined
+    fitted[m.side] = bases.map((base, i) => {
+      const { point, roll } = wristAt(m, i)
+      const { q, shoulder, elbow, wrist, residual } = fitArm(base, m.side, point, roll, last)
+      last = q
+      return { q, shoulder, elbow, wrist, residual }
+    })
+  }
+  const lifts = plannedLifts ?? (fitted.left && fitted.right && elbowLifts(fitted.left, fitted.right))
   let maxResidualMm = 0,
     peakTime = 0,
     travelMm = 0,
@@ -147,16 +191,26 @@ export function upperBody(motions: HandMotion[], duration: number) {
     wristSquared = 0
   for (const m of motions) {
     const data = (arms[m.side] = new Float32Array(count * 5))
-    let last: number[] | undefined
     const { humerus, forearm } = upper[m.side]
     const samples = bases.map((base, i) => {
       const { point, roll } = wristAt(m, i)
-      const { q, shoulder, elbow, wrist, residual } = fitArm(base, m.side, point, roll, last)
+      let sample = fitted[m.side]![i]
+      const lift = lifts?.[m.side][i]
+      if (lift) {
+        // Seed the redundant shoulder rotation and elevation together, then
+        // solve back to the same wrist. Never trade reach for clearance.
+        const seed = sample.q.slice()
+        const delta = (upper[m.side].limits[2][1] - seed[2]) * lift
+        seed[1] = Math.min(upper[m.side].limits[1][1], seed[1] + .5 * delta)
+        seed[2] += delta
+        const raised = fitArm(base, m.side, point, roll, seed)
+        if (raised.residual < reachTolerance && raised.elbow.y > sample.elbow.y) sample = raised
+      }
+      const { q, shoulder, elbow, wrist, residual } = sample
       if (residual > maxResidualMm) {
         maxResidualMm = residual
         peakTime = i / RATE
       }
-      last = q
       data.set(q, i * 5)
       return [point, shoulder.lerp(elbow, 0.5), wrist.lerp(elbow, 0.5)]
     })
@@ -197,7 +251,7 @@ export function upperBody(motions: HandMotion[], duration: number) {
     penalty,
     reachable: maxResidualMm <= reachTolerance,
   }
-  return { spine, arms, summary }
+  return { spine, arms, lifts, summary }
 }
 
 export type Body = ReturnType<typeof upperBody>

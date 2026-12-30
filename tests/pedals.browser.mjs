@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { readMusicXML } from '../src/engine/musicxml.ts'
+import { markedXML, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -30,6 +30,62 @@ try {
     return readFile(await (await promise).path())
   }
   await page.goto(new URL('../dist/index.html', import.meta.url).href)
+  await page.waitForSelector('#export:enabled')
+  await page.click('#show-sheet')
+  await page.click('#annotations [data-id="0"]')
+  const toggle = page.locator('#toggle-pedal')
+  assert.equal(await toggle.innerText(), 'Pedal on')
+  await toggle.click()
+  assert.equal(await toggle.innerText(), 'Pedal on')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+  assert.ok(await page.isVisible('#pedal-staff button'))
+  await toggle.click()
+  assert.ok(await page.isHidden('#pedal-staff'))
+  await toggle.click()
+  assert.equal(await page.locator('#pedal.on').count(), 0)
+  await page.click('#annotations [data-id="2"]')
+  assert.equal(await page.locator('#pedal.on').count(), 1)
+  assert.equal(await toggle.innerText(), 'Pedal off')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('#pedal.on').count(), 1)
+  const edited = readMidi(await download('export'), 'edited')
+  assert.equal(edited.pedal.length, 1)
+  assert.ok(edited.pedal[0].start > edited.notes[0].start && edited.pedal[0].start < edited.notes[0].end)
+  assert.ok(Math.abs(edited.pedal[0].end - .98) < .001)
+  await page.click('#annotations [data-id="3"]')
+  assert.equal(await page.locator('#pedal.on').count(), 0)
+  await page.click('#undo-finger')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+  await page.click('#undo-finger')
+  assert.ok(await page.isHidden('#pedal-staff'))
+  assert.ok(await page.isHidden('#pedal'))
+  const single = notationFor({ name: 'Held key', bpm: 120,
+    notes: [{ id: 0, pitch: 60, start: 0, end: .625, velocity: 75 }] }, {})
+  const xml = markedXML(single, { 0: { side: 'right', finger: 2 } }, false, {})
+  await page.setInputFiles('#upload', {
+    name: 'held.musicxml', mimeType: 'application/xml', buffer: Buffer.from(xml),
+  })
+  await page.locator('#piece-name').filter({ hasText: 'held.musicxml' }).waitFor()
+  await page.click('#annotations [data-id="0"]')
+  const finger = async (digit, shift, expected) => {
+    await page.getByRole('button', { name: 'R' + digit, exact: true }).click({ modifiers: shift ? ['Shift'] : [] })
+    await page.waitForSelector('#solve-free:enabled')
+    assert.equal(await page.innerText('#annotations button'), expected)
+    assert.equal(await page.locator('#fingers [aria-pressed=true]').count(), expected.split('–').length)
+  }
+  await finger(2, true, '2')
+  await finger(3, true, '2–3')
+  assert.equal(await page.innerText('#feasible'), 'Possible')
+  assert.deepEqual(readMusicXML(await download('save-xml'), 'exchange').notation.pins[0],
+    { side: 'right', finger: 2, substitution: 3 })
+  await finger(4, true, '2–4')
+  await finger(2, false, '2')
+  await finger(3, false, '3')
+  await page.click('#undo-finger')
+  await page.click('#undo-finger')
+  assert.equal(await page.innerText('#annotations button'), '2–4')
   await page.setInputFiles('#upload', {
     name: 'control.musicxml', mimeType: 'application/xml', buffer: Buffer.from(score.notation.xml),
   })

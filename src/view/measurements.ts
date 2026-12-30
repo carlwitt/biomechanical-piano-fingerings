@@ -153,6 +153,8 @@ export function paintTraces(plot: Plot, selected = -1) {
 export function contactName(data: Measures, frame: number, part = -1) {
   const start = frame * STRIDE
   const a = part >= 0 ? part : largestPart(data.collision, start, start + STRIDE) - start
+  if (part < 0 && data.armCollision[frame] > data.collision[start + a])
+    return partName(LEFT_FOREARM) + ' ↔ ' + partName(RIGHT_FOREARM)
   const b = data.partner[start + a]
   return b === -1 ? '' : partName(a) + ' ↔ ' + partName(b)
 }
@@ -175,9 +177,11 @@ export function heatmaps(maps: HTMLElement) {
     for (const { key, out, zones } of cells) {
       const id = target < 0 ? largestPart(data[key], start + (active[0] ? 0 : PARTS),
         start + (active[1] ? STRIDE : PARTS)) - start : target
-      const value = valueAt(data, key, frame, id)
+      const armPeak = key === 'collision' && target < 0 && data.armCollision[frame] > data.collision[start + id]
+      const value = armPeak ? data.armCollision[frame] / 100 : valueAt(data, key, frame, id)
       out.textContent = result.motions.length ? number(key, value) : '—'
-      out.title = !result.motions.length ? '' : target < 0 ? 'Peak at ' + partName(id) : partName(id)
+      out.title = !result.motions.length ? '' : armPeak ? contactName(data, frame) :
+        target < 0 ? 'Peak at ' + partName(id) : partName(id)
       out.classList.toggle('bad', key === 'collision' && value > 0)
       for (const { path, id: n } of zones) {
         const v = valueAt(data, key, frame, n)

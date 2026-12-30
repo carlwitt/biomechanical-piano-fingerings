@@ -12,11 +12,11 @@
 
 ## What the simulator accepts
 
-All five changes are **outside the current search space**. A [fingering](../src/engine/types.ts) assigns one digit per attack. [MusicXML import](../src/engine/musicxml.ts) reads the first fingering. The [planner](../src/engine/planner.ts) and [motion generator](../src/engine/motion.ts) have no incoming support finger during a hold. [Assessment](../src/engine/assessment.ts) checks who struck the key. It cannot certify who took over later. A second attack would demand a new note and change the task.
+The simulator accepts one explicit same-hand substitution per attack, supplied by a pin or [MusicXML](../src/engine/musicxml.ts) reference. The [motion generator](../src/engine/motion.ts) overlaps two gestures near the midpoint of the hold, with separate contact depths along the key. The [contact audit](../src/engine/contact-audit.ts) checks measured pressure and ownership. A second strike or pedal sustain cannot substitute for continuous support. Automatic search does not invent substitutions or optimize the exchange time.
 
 The [tests](../tests/substitution.test.ts) isolate the keyboard and distal collision checks. They use generic keys, the documented finger pairs and the default hand scale. The original pad holds for 20 samples, both pads touch for 10 samples, and the incoming pad holds alone for another 30 samples at 360 Hz. The two dyad exchanges are tested separately with two keys each.
 
 * At 12 and 34 mm behind the key front, the vertical distal capsules clear each other. Each key stays down, changes owner, produces one attack credited to its first finger and releases only after the second finger leaves.
 * Placing the two pads at the same spot triggers a penetration on every exchanged key. The same-key condition itself has no collision penalty.
 
-These probes omit the surrounding passage, other held notes, proximal anatomy, approach and release trajectories, and muscle load. Full-hand feasibility remains untested for all five. A future planner should separate a single attack from a sequence of support intervals. During handover it should solve both contact locations, preserve depression and test every link without exempting any finger pair from collisions.
+These isolated probes omit the surrounding passage, other held notes, proximal anatomy, approach and release trajectories, and muscle load. Separate full-hand tests cover a 2 → 3 exchange, reuse of the first finger on a neighboring key, and a hold too short for an exchange. They do not establish feasibility of the five complete passages above.

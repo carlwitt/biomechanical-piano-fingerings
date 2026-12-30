@@ -4,25 +4,27 @@ export type Point = { x: number; y: number; z: number }
 export type Wrist = { x: number; z: number }
 export type Note = { pitch: number; start: number; end: number; velocity: number }
 export type Source = Note & { id: number; staff?: 1 | 2; handPin?: Side }
-export type Fingering = Source & { side: Side; finger: number; target: Point }
-export type Strike = Note & { side: Side; finger: number }
-export type PedalSpan = { start: number; end: number }
+export type Fingering = Source & { side: Side; finger: number; substitution?: number; target: Point }
+export type Strike = Note & { side: Side; finger: number; substitution?: number; takeover?: number }
+export type PedalSpan = { start: number; end: number; pressId?: number }
 export interface Pedals {
   soft?: PedalSpan[]
   sostenuto?: (PedalSpan & { captured?: number[] })[]
   pedal?: PedalSpan[]
 }
-export type Pin = { side: Side; finger?: number; overrideStaff?: boolean }
+export type Pin = { side: Side; finger?: number; substitution?: number; overrideStaff?: boolean }
 export type PinMap = Record<number, Pin>
 export type Choice = Pin & { finger: number }
 export function handOnly(p?: Pin) {
   return p && (p.finger === undefined || p.overrideStaff) ? p.side : undefined
 }
 export function fitsPin(choice: Choice | undefined, pin: Pin) {
-  return choice?.side === pin.side && (pin.finger === undefined || choice.finger === pin.finger)
+  return choice?.side === pin.side && (pin.finger === undefined ||
+    (choice.finger === pin.finger && choice.substitution === pin.substitution))
 }
 export function fingeringConflict(a?: Pin | null, b?: Pin) {
-  return a?.finger != null && b?.finger != null && (a.side !== b.side || a.finger !== b.finger)
+  return a?.finger != null && b?.finger != null &&
+    (a.side !== b.side || a.finger !== b.finger || a.substitution !== b.substitution)
 }
 export type FingeringMap = Record<number, Choice>
 export interface Notation {
@@ -46,6 +48,7 @@ export interface Score extends Pedals {
   keys?: { quarter: number; fifths: number; minor: boolean }[]
   tempos?: { time: number; quarter: number; bpm: number }[]
   pedalCut?: { start: boolean; end: boolean }
+  pedalEdited?: boolean
   duplicates?: number
   notes: Source[]
   bpm: number
@@ -63,6 +66,8 @@ export interface Settings {
   lockStaffHands?: boolean
   armInertia?: boolean
   mujoco?: boolean
+  /** Five chains of three lengths in mm, measured from the local mean hands. */
+  manoLengths?: number[][]
 }
 export const defaults: Settings = { mode: 'both', scale: 1, lockStaffHands: true }
 export function requiredHand(note: Source, settings: Settings): Side | undefined {

@@ -3,9 +3,17 @@ import { DOF } from './hand.ts'
 import { anatomy } from './myohand.ts'
 import { HZ, RATE, type HandMotion } from './motion.ts'
 
-// One model and scratch state per solve, shared by every candidate, edit
-// and wrist refinement. Only a summary leaves the worker.
+// Batch solves release the model immediately. Interactive workers own it until termination.
 export function withMuscles<T>(mj: MainModule, xml: string, solve: (score: MuscleScorer) => T): T {
+  const session = createMuscles(mj, xml)
+  try {
+    return solve(session.score)
+  } finally {
+    session.dispose()
+  }
+}
+
+export function createMuscles(mj: MainModule, xml: string) {
   const model = mj.MjModel.from_xml_string(xml)
   let state: MjData | undefined
   try {
@@ -18,7 +26,7 @@ export function withMuscles<T>(mj: MainModule, xml: string, solve: (score: Muscl
     const names = Array.from(forces, (_, i) =>
       mj.mj_id2name(model, mj.mjtObj.mjOBJ_ACTUATOR.value, i).replace(/_r$/, ''))
 
-    return solve((motions, frames) => {
+    const score: MuscleScorer = (motions, frames) => {
       let samples = 0, sum = 0
       let peak = { side: motions[0].side, muscle: names[0], frame: 0, forceN: 0 }
       for (const motion of motions) {
@@ -45,10 +53,12 @@ export function withMuscles<T>(mj: MainModule, xml: string, solve: (score: Muscl
       if (!Number.isFinite(rms)) throw Error('Invalid MuJoCo passive muscle force.')
       return { version: mj.mj_versionString(), count: model.nu, rate: RATE, samples, peak, rms,
         penalty: 3 * rms / (.1 + rms) }
-    })
-  } finally {
+    }
+    return { score, dispose() { data.delete(); model.delete() } }
+  } catch (error) {
     state?.delete()
     model.delete()
+    throw error
   }
 }
 

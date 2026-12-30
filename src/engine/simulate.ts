@@ -6,15 +6,16 @@ import { bodyAt, upperBody } from './upper-body.ts'
 import { StressRecorder } from './stress.ts'
 import { Keyboard, OFF, ON, strokeTime } from './keyboard.ts'
 import { keyBodiesOf } from './collisions.ts'
-import { gapTargets, motionFor, poseAt, padsOf, restoreHolds, separateRepeatedKey, HZ, type HandMotion } from './motion.ts'
-import { alternativePlans, FingeringError, plan, referencePlan, type Plan } from './planner.ts'
-import { optimize } from './trajectory.ts'
+import { gapTargets, motionFor, poseAt, padsOf, restoreHolds, separateRepeatedKey, substituteFingers, HZ, type HandMotion } from './motion.ts'
+import { alternativePlans, FingeringError, fingeringSignature, plan, referencePlan, type Plan } from './planner.ts'
+import { optimize, type ProjectionCache } from './trajectory.ts'
 import { clamp, completeFingering, defaults, sides, solveLimits } from './types.ts'
 import type { Source, Strike, Score, Settings, Pedals, PedalSpan, Note, PinMap } from './types.ts'
 import { assess, compareGrades } from './assessment.ts'
 import { clipPedals, pedalAt, pedalTiming, scoreEnd } from './pedal.ts'
 import { contactLoads } from './contact.ts'
 import { refine } from './refine.ts'
+import { physicalCache } from './physical-cache.ts'
 import { ContactAudit } from './contact-audit.ts'
 import { validate } from './validation.ts'
 import { chordClearance, clearanceChords, measureClearance } from './clearance.ts'
@@ -33,7 +34,7 @@ export const stages: Record<Stage, { label: string; unit?: string }> = {
 }
 export type ProgressUpdate = { stage: Stage; iteration?: number } | { detail: string }
 export type Progress = (update: ProgressUpdate) => void
-export type Evaluation = { progress?: Progress; scoreMuscles?: MuscleScorer }
+export type Evaluation = { projections?: ProjectionCache; progress?: Progress; scoreMuscles?: MuscleScorer }
 const evaluation = (arg: Progress | Evaluation): Evaluation => typeof arg === 'function' ? { progress: arg } : arg
 
 // Prefix replay phases with the pass that requested them.
@@ -137,10 +138,6 @@ function trial(score: Score, settings: Settings, solution: Plan, first: number, 
   return assess(result)
 }
 
-function signature(p: Plan) {
-  return p.assignments.map(n => n.id + ':' + n.side + ':' + n.finger).join(',')
-}
-
 // Keep the local two-beam review as a seed. Independently search whole
 // fingering histories, including paths that converge on the same wrist.
 export function solve(score: Score, settings: Settings, pins?: PinMap, options: Progress | Evaluation = {}): Result {
@@ -162,9 +159,9 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
   if (score.notes.every(n => pins?.[n.id]?.finger)) return improveClearance(condition(best, context), context, pins)
 
   progress?.({ stage: 'alternatives' })
-  const seen = new Set([signature(seed)])
+  const seen = new Set([fingeringSignature(seed)])
   function consider(proposal: Plan) {
-    const id = signature(proposal)
+    const id = fingeringSignature(proposal)
     if (seen.has(id)) return
     seen.add(id)
     progress?.({ stage: 'alternatives', iteration: seen.size - 1 })
@@ -207,29 +204,44 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
     if (seen.size >= limit) break
     consider(candidate)
   }
-  // The beam can prune all paths with an alternative opening finger before
-  // their later contacts are known. Compare bounded single-note changes while
-  // keeping every other assignment and all explicit pins fixed.
+  // The beam can prune a useful digit before the other contacts are
+  // known. Preserve every other assignment and all explicit pins.
+  function tryAdjacent(note: Plan['assignments'][number]) {
+    if (pins?.[note.id]?.finger) return
+    for (const finger of [note.finger + 1, note.finger - 1]) {
+      if (finger < 1 || finger > 5) continue
+      const fixed: PinMap = Object.fromEntries(best.solution.assignments.map(n =>
+        [n.id, { ...pins?.[n.id], side: n.side, finger: n.finger, overrideStaff: !!n.handPin }]))
+      fixed[note.id] = { ...fixed[note.id], side: note.side, finger }
+      let candidate: Plan
+      try {
+        candidate = plan(score.notes, forecast, score.pedal, undefined, fixed, score.unisons)
+      } catch (e) {
+        if (e instanceof FingeringError) continue
+        throw e
+      }
+      consider(candidate)
+    }
+  }
   if (end <= 6 && best.solution.assignments.length === score.notes.length) {
     const opening = sides.flatMap(side => best.solution.assignments.find(n => n.side === side) ?? [])
     for (const note of opening) {
-      if (pins?.[note.id]?.finger) continue
       const next = best.solution.assignments.find(n => n.side === note.side && n.start > note.start + .012)
       if (next?.pitch === note.pitch) continue
-      for (const finger of [note.finger + 1, note.finger - 1]) {
-        if (finger < 1 || finger > 5) continue
-        const fixed: PinMap = Object.fromEntries(best.solution.assignments.map(n =>
-          [n.id, { ...pins?.[n.id], side: n.side, finger: n.finger, overrideStaff: !!n.handPin }]))
-        fixed[note.id] = { ...fixed[note.id], side: note.side, finger }
-        let candidate: Plan
-        try {
-          progress?.({ detail: 'Planning a different opening finger' })
-          candidate = plan(score.notes, forecast, score.pedal, undefined, fixed, score.unisons)
-        } catch (e) {
-          if (e instanceof FingeringError) continue
-          throw e
-        }
-        consider(candidate)
+      progress?.({ detail: 'Planning a different opening finger' })
+      tryAdjacent(note)
+    }
+  }
+  // With different segment proportions an inner finger can prevent the
+  // outer pad from reaching a chord. Retry only the first failed chord.
+  if (settings.manoLengths && end <= 12 && grade.failed.length) {
+    const failed = best.solution.assignments.find(n => n.id === grade.failed[0])
+    if (failed) {
+      const chord = best.solution.assignments.filter(n =>
+        n.side === failed.side && Math.abs(n.start - failed.start) <= .012)
+      if (chord.length >= 3) {
+        progress?.({ detail: 'Checking adjacent fingers for the missed chord' })
+        for (const note of chord) tryAdjacent(note)
       }
     }
   }
@@ -263,7 +275,7 @@ export function replayReference(score: Score, settings: Settings, context: Evalu
   if (settings.mode !== 'both' && score.notes.some(n => fingers[n.id].side !== settings.mode))
     settings = { ...settings, mode: 'both' }
   const solution = referencePlan(score.notes, settings, fingers)
-  const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
+  const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal, settings.manoLengths) ?? [])
   if (motions.length === 1 && scaleRun(score.notes, settings)?.naturals)
     naturalScaleContacts(motions[0], solution.assignments)
   separateRepeatedKey(motions, true)
@@ -281,7 +293,7 @@ function replay(score: Score, settings: Settings, solution: Plan, context: Evalu
   const naturalScale = scaleRun(score.notes, settings)?.naturals
   let hasGap = false
   function prepare(deep: boolean) {
-    const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
+    const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal, settings.manoLengths) ?? [])
     if (naturalScale && motions.length === 1) naturalScaleContacts(motions[0], solution.assignments)
     hasGap = gapTargets(motions, deep)
     return motions
@@ -360,7 +372,7 @@ function condition(original: Result, context: Evaluation) {
   if (!motions.length) return original
   const end = checkSize(score)
   if (motions.length === 2 && (!original.viability.contactPassed || !original.viability.passed)) {
-    const fresh = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal) ?? [])
+    const fresh = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal, settings.manoLengths) ?? [])
     if (separateRepeatedKey(fresh)) {
       const restored = restoreHolds(fresh, score.notes)
       const trial = run(score, settings, solution, fresh, end, restored, during(context, 'Separating hands on a repeated key'))
@@ -466,7 +478,7 @@ function improveClearance(original: Result, context: Evaluation, pins: PinMap = 
 
   pass = 'Chord fingerings'
   const fixed: PinMap = { ...pins, ...Object.fromEntries(solution.assignments.filter(n => !ids.has(n.id)).map(n =>
-    [n.id, { side: n.side, finger: n.finger, overrideStaff: !!n.handPin }])) }
+    [n.id, { side: n.side, finger: n.finger, substitution: n.substitution, overrideStaff: !!n.handPin }])) }
   const handSignature = (p: Plan) => p.assignments.filter(n => n.side === side && ids.has(n.id))
     .map(n => n.id + ':' + n.finger).join(',')
   const seen = new Set([handSignature(solution)])
@@ -475,8 +487,8 @@ function improveClearance(original: Result, context: Evaluation, pins: PinMap = 
     const digits = handSignature(proposal)
     if (seen.has(digits)) continue
     seen.add(digits)
-    if (!evaluated.has(signature(proposal))) newFingerings++
-    const seed = sides.flatMap(hand => motionFor(proposal, hand, settings.scale, score.pedal) ?? [])
+    if (!evaluated.has(fingeringSignature(proposal))) newFingerings++
+    const seed = sides.flatMap(hand => motionFor(proposal, hand, settings.scale, score.pedal, settings.manoLengths) ?? [])
     const restored = restoreHolds(seed, score.notes)
     consider(proposal, seed, restored, 3)
     if (seen.size >= 4) break
@@ -485,25 +497,46 @@ function improveClearance(original: Result, context: Evaluation, pins: PinMap = 
   return best
 }
 
+// Pedal edits change the sound and its assessment, not the measured key contacts.
+export function pedalPlayback(score: Score, strikes: Strike[]) {
+  const sounding = strikes.map(n => ({ ...n, end: ringingEnd(n, score),
+    soft: Number(pedalAt(score.soft ?? [], n.start) >= 0) }))
+  const matched = compare(score.notes, strikes, score)
+  const quality = { ...matched, sharedShortfallMs: sharedShortfallMs(score, matched.pairs) }
+  return { score, sounding, quality, pedaling: pedalTiming(score) }
+}
+
 function run(score: Score, settings: Settings, solution: Plan, motions: HandMotion[],
-  end: number, restored: boolean, { progress, scoreMuscles }: Evaluation, inertiaScale = 0) {
+  end: number, restored: boolean, { progress, scoreMuscles, projections }: Evaluation, inertiaScale = 0) {
   const duration = Math.ceil((end + .18) * 10) / 10
+  if (solution.assignments.some(n => n.substitution)) for (const m of motions) substituteFingers(m)
   progress?.({ detail: 'Optimizing joint trajectories' })
-  optimize(motions, duration, inertiaScale)
+  optimize(motions, duration, inertiaScale, projections)
   const frames = Math.ceil(duration * HZ) + 1
   progress?.({ detail: 'Refining collision clearance and acceleration' })
-  refine(motions, frames)
-  const body = upperBody(motions, duration)
+  const cache = physicalCache(projections?.physical, inertiaScale, motions, frames)
+  const lifts = refine(motions, frames, cache)
+  const body = upperBody(motions, duration, lifts)
   // Signed, normalized key displacements: left negative and right positive.
   const depths = new Int8Array(frames * 88)
   const board = new Keyboard()
   const audit = new ContactAudit(score.notes, solution.assignments)
-  const recorder = new StressRecorder(frames, HZ, settings.scale)
+  const recorder = new StressRecorder(frames, HZ, settings.scale, settings.manoLengths)
   progress?.({ detail: 'Replaying physical key contacts at ' + HZ + ' Hz' })
   for (let frame = -Math.ceil(.11 * HZ); frame <= frames; frame++) {
     const t = frame / HZ
     const poses = motions.map(m => poseAt(m, t))
-    if (frame < frames) board.step(poses.flatMap(padsOf), t, 1 / HZ, poses.flatMap(keyBodiesOf))
+    if (frame < frames) {
+      const memo = cache && frame >= 0 && frame < cache.clear.length ? cache : undefined
+      const saved = memo?.playback.matchAndStore(frame, poses) && memo.requests[frame]
+      if (memo && saved) {
+        board.step([], t, 1 / HZ, [], saved)
+        memo.reusedContacts++
+      } else {
+        board.step(poses.flatMap(padsOf), t, 1 / HZ, poses.flatMap(keyBodiesOf))
+        if (memo) memo.requests[frame] = board.requestsAtPose()
+      }
+    }
     if (frame < frames) audit.sample(board, t)
     if (frame >= -1) recorder.sample(frame, poses, board.depths, motions.length === 2 ? bodyAt(body, t).arms : undefined)
     if (frame === frames) break
@@ -519,20 +552,18 @@ function run(score: Score, settings: Settings, solution: Plan, motions: HandMoti
   const search = { fingerings: 1, restored, adjusted: false, smoothed: inertiaScale > 0, reference: false }
   const measures = recorder.data
   const strikes = board.strikes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
-  // Physical key releases stay intact for MIDI; only Web Audio gets the ringing tail.
-  const sounding = strikes.map(n => ({ ...n, end: ringingEnd(n, score),
-    soft: Number(pedalAt(score.soft ?? [], n.start) >= 0) }))
-  const matched = compare(score.notes, strikes, score)
-  const quality = { ...matched, sharedShortfallMs: sharedShortfallMs(score, matched.pairs) }
+  const playback = pedalPlayback(score, strikes)
+  const { quality } = playback
+  const changesPassed = audit.verifyChanges(quality.pairs, score.notes)
   const viability = validate(measures, motions,
-    quality.matched === score.notes.length && !quality.extra.length, body.summary.reachable, audit.summary)
+    quality.matched === score.notes.length && !quality.extra.length, body.summary.reachable, audit.summary, changesPassed)
   if (motions.length && scoreMuscles) progress?.({ detail: 'Evaluating passive muscle tension in MuJoCo' })
   const muscles = motions.length ? scoreMuscles?.(motions, frames) : undefined
   const scale = motions.length === 1 && scaleRun(score.notes, settings)
   const patternPenalty = scale ? scalePenalty(scale, solution.assignments) : 0
-  return { score, settings, duration, depths, solution, motions, search, body, measures, strikes, sounding,
-    quality, viability, muscles, patternPenalty, ...handoffs(score.notes, matched.pairs, settings.scale),
-    contacts: { ...contactLoads(board, motions), issues: audit.issues }, pedaling: pedalTiming(score) }
+  return { ...playback, settings, duration, depths, solution, motions, search, body, measures, strikes,
+    viability, muscles, patternPenalty, ...handoffs(score.notes, quality.pairs, settings.scale),
+    contacts: { ...contactLoads(board, motions), issues: audit.issues } }
 }
 
 export type Result = ReturnType<typeof run>

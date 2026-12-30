@@ -40,9 +40,10 @@ hi[5] = 0.36
 lo[6] = Math.max(lo[6], -33 * rad)
 lo[8] = 0
 
-export function constrain(q: Row, scale: number, spread = false) {
+export function constrain(q: Row, scale: number, spread = false, lift = 0) {
   const roll = q[3]
-  for (let k = 0; k < DOF; k++) q[k] = clamp(q[k], lo[k] * (k === 1 ? scale : 1), hi[k] * (k === 1 ? scale : 1))
+  for (let k = 0; k < DOF; k++)
+    q[k] = k === 1 ? clamp(q[k], lo[k] * scale, hi[k] * scale + lift) : clamp(q[k], lo[k], hi[k])
   if (spread) q[3] = clamp(roll, -.75, .75)
 }
 
@@ -60,7 +61,7 @@ export class Projector {
   motion: HandMotion
   constructor(m: HandMotion) {
     this.motion = m
-    this.rig = new Rig(m.side, m.scale)
+    this.rig = new Rig(m.side, m.scale, m.manoLengths)
     this.q = priorAt(m, 0)
     this.pose = this.rig.pose(this.q)
     this.bodies = bodiesFor(this.pose)
@@ -255,9 +256,9 @@ export class Projector {
   }
 }
 const sample = vector()
-function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, passes: number, inertia: number) {
+function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, passes: number, inertia: number, start: number, end: number) {
   const fall = Math.min(1, (passes - pass) / 10)
-  for (let i = 0; i < src.length; i++) {
+  for (let i = start; i < end; i++) {
     const a = src[Math.max(0, i - 1)],
       b = src[i],
       c = src[Math.min(i + 1, src.length - 1)]
@@ -280,7 +281,33 @@ function smoothControls(src: Row[], dst: Row[], prior: Row[], pass: number, pass
   }
 }
 
-export function optimize(motions: HandMotion[], duration: number, inertiaScale = 0) {
+// Cache the output of the coupled projection passes before alignment, spread
+// fitting and refinement mutate the controls. Both hands share one dirty range.
+type Projection = { model: string; prior: Row[][]; goals: string[][]; controls: Row[][] }
+export class ProjectionCache {
+  readonly physical = new Map<number, import('./physical-cache.ts').PhysicalCache>()
+  readonly entries = new Map<number, Projection>()
+  reused = 0
+}
+
+function projectionInputs(motions: HandMotion[], prior: Row[][]) {
+  const model = JSON.stringify(motions.map(m => [m.side, m.scale, m.manoLengths, m.coordinated]))
+  const keys = new Map<Gesture, string>()
+  const goals = motions.flatMap((m, j) => m.tracks.map((track, finger) => prior[j].map((_, i) => {
+    const t = (i - PRE) / RATE
+    const g = closest(track, t)
+    if (!g) return ''
+    // Outside the contact and clearance windows only coordinated ring
+    // finger placement still inspects the nearest little finger's key.
+    if (Math.max(g.contact - t, t - g.lift) > .06)
+      return m.coordinated && finger === 4 && g.key.black ? 'black' : ''
+    if (!keys.has(g)) keys.set(g, JSON.stringify(g))
+    return keys.get(g)!
+  })))
+  return { model, prior, goals }
+}
+
+export function optimize(motions: HandMotion[], duration: number, inertiaScale = 0, cache?: ProjectionCache) {
   if (!motions.length) return
   const n = Math.ceil(duration * RATE) + PRE * 2 + 1
   const solvers = motions.map((m) => new Projector(m))
@@ -306,15 +333,34 @@ export function optimize(motions: HandMotion[], duration: number, inertiaScale =
     if (A !== B) B.apply(step)
   }
   const passes = 60
-  for (let pass = 0; pass < passes; pass++) {
+  const input = cache && projectionInputs(motions, prior)
+  const previous = cache?.entries.get(inertiaScale)
+  let first = 0, end = n
+  // Each Jacobi pass reads adjacent rows, plus +/-4 with arm inertia.
+  // Expand changed inputs forward to find all affected outputs, then
+  // expand backwards for the inputs needed to compute those outputs.
+  const radius = inertiaScale ? 4 : 1
+  if (input && previous && previous.model === input.model && previous.prior[0].length === n) {
+    const unchanged = (i: number) => input.goals.every((track, j) => track[i] === previous.goals[j][i]) &&
+      prior.every((rows, j) => rows[i].every((v, k) => Object.is(v, previous.prior[j][i][k])))
+    while (first < n && unchanged(first)) first++
+    while (end > first && unchanged(end - 1)) end--
+    if (first < end) {
+      first = Math.max(0, first - passes * radius)
+      end = Math.min(n, end + passes * radius)
+    }
+  }
+  for (let pass = 0; first < end && pass < passes; pass++) {
+    const margin = (passes - pass - 1) * radius
+    const start = Math.max(0, first - margin), stop = Math.min(n, end + margin)
     for (const [j, m] of motions.entries()) {
       const { forearm, humerus } = upper[m.side]
-      smoothControls(m.controls, work[j], prior[j], pass, passes, inertiaScale * .06 * (forearm + .25 * humerus))
+      smoothControls(m.controls, work[j], prior[j], pass, passes, inertiaScale * .06 * (forearm + .25 * humerus), start, stop)
       const old = m.controls
       m.controls = work[j]
       work[j] = old
     }
-    for (let i = 0; i < n; i++) {
+    for (let i = start; i < stop; i++) {
       const t = (i - PRE) / RATE
       for (const s of solvers) {
         s.q = s.motion.controls[i]
@@ -324,6 +370,15 @@ export function optimize(motions: HandMotion[], duration: number, inertiaScale =
       nearPairs(bodies, 2.1, resolve)
       for (const s of solvers) constrain(s.q, s.rig.scale)
     }
+  }
+  if (cache && input) {
+    if (previous) {
+      cache.reused += n - (end - first)
+      for (const [j, m] of motions.entries())
+        for (let i = 0; i < n; i++)
+          if (i < first || i >= end) m.controls[i].set(previous.controls[j][i])
+    }
+    cache.entries.set(inertiaScale, { ...input, controls: motions.map(m => m.controls.map(q => q.slice())) })
   }
   for (const s of solvers) {
     alignContacts(s)

@@ -10,6 +10,7 @@ import { stressRequest } from '../src/engine/mujoco.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
 import { largestPart, metrics, rotationScore, STRIDE, StressRecorder, valueAt } from '../src/engine/stress.ts'
 import { defaults, type Side } from '../src/engine/types.ts'
+import { validate } from '../src/engine/validation.ts'
 
 function hand(side: Side, x: number, scale = 1): HandPose {
   return new Rig(side, scale).pose(neutral({ x, z: 15 }, side, scale))
@@ -179,13 +180,33 @@ test('only the opposing forearm is recorded as a collision partner', () => {
     const arm = { wrist, elbow: point(wrist.x, wrist.y, wrist.z + 250) }
     const recorder = new StressRecorder(2, HZ, 1)
     recorder.sample(0, [pose], depths, { [side]: arm })
-    recorder.sample(1, [pose], depths, { left: arm, right: arm })
+    recorder.sample(1, [pose], depths, { [side === 'left' ? 'right' : 'left']: arm })
     const { overlaps } = recorder.data
     assert.equal(overlaps.length, 1)
     assert.equal(overlaps[0].first, 1)
     assert.equal(overlaps[0].b, side === 'left' ? RIGHT_FOREARM : LEFT_FOREARM)
     assert.ok(overlaps[0].mm > 20)
   }
+})
+
+test('crossing forearms alone fail motion validation and identify both arms', () => {
+  const recorder = new StressRecorder(4, HZ, 1)
+  const left = { wrist: point(-100, 50), elbow: point(100, 50, 200) }
+  for (const [i, y] of [110, 90, 110].entries()) {
+    const right = { wrist: point(100, y), elbow: point(-100, y, 200) }
+    recorder.sample(i, [], depths, { left, right })
+  }
+  const parallel = { wrist: point(-100, 115), elbow: point(100, 115, 200) }
+  recorder.sample(3, [], depths, { left, right: parallel })
+  const { data } = recorder
+  assert.deepEqual(data.overlaps, [
+    { first: 1, peak: 1, last: 1, a: LEFT_FOREARM, b: RIGHT_FOREARM, mm: 10 },
+    { first: 3, peak: 3, last: 3, a: LEFT_FOREARM, b: RIGHT_FOREARM, mm: 3 },
+  ])
+  const check = validate(data, [], true)
+  assert.equal(check.collisionFrames, 2)
+  assert.equal(check.maxCollision, 10)
+  assert.equal(check.motionPassed, false)
 })
 
 test('default two-hand scale has no penetration during hand changes', () => {

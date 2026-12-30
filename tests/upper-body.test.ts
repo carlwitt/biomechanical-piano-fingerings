@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Vector3 } from 'three'
 import { assess } from '../src/engine/assessment.ts'
-import { bodiesFor, fingertipBodies, segmentDistance } from '../src/engine/collisions.ts'
+import { armRadius, bodiesFor, fingertipBodies, segmentDistance } from '../src/engine/collisions.ts'
 import { examples } from '../src/engine/examples.ts'
 import { DOF } from '../src/engine/hand.ts'
 import { scoreFromNotes } from '../src/engine/midi.ts'
@@ -110,6 +110,48 @@ test('a repeated left index clears the crossing right forearm without losing the
       }
     }
   }
+})
+
+test('the right elbow clears the left forearm through a reference hand exchange after a rest', () => {
+  const eighth = 30 / 184
+  const line = [
+    [63, 3], [62, 2], [63, 3], [62, 2],
+    [63, 3], [59, 1], [62, 2], [63, 3],
+    [65, 4], [67, 3], [68, 2], [71, 1],
+    [72, 2], [71, 1], [72, 2], [74, 3],
+  ]
+  const score = scoreFromNotes('Crossed forearms', 184, [
+    { pitch: 65, start: 0, end: 2 * eighth, velocity: 75 },
+    ...line.map(([pitch], i) => ({ pitch, start: i * eighth, end: (i + 1) * eighth, velocity: 75 })),
+  ])
+  const fingers: FingeringMap = {}
+  for (const n of score.notes) {
+    const i = Math.round(n.start / eighth)
+    fingers[n.id] = !i && n.pitch === 65 ? { side: 'left', finger: 2 } :
+      { side: i >= 8 && i < 12 ? 'left' : 'right', finger: line[i][1] }
+  }
+  score.notation = { ...notationFor(score, fingers), fingers }
+  const r = replayReference(score, defaults)
+  assert.equal(r.quality.matched, score.notes.length)
+  assert.equal(r.quality.extra.length, 0)
+  assert.ok(r.viability.motionPassed)
+  for (const [i, strike] of r.quality.pairs.entries()) {
+    assert.ok(strike)
+    const { side, finger } = fingers[score.notes[i].id]
+    assert.equal(strike.side, side)
+    assert.equal(strike.finger, finger)
+    if (i > 2) assert.ok(r.quality.pairs[i - 1]!.end >= strike.start - 1 / HZ)
+  }
+  const pair = { s: 0, t: 0, x: 0, y: 0, z: 0 }
+  const radius = (u: number) => Math.max(armRadius.cuff, armRadius.wrist + u * (armRadius.forearm - armRadius.wrist))
+  for (let frame = 0; frame < r.duration * HZ; frame++) {
+    const { arms } = bodyAt(r.body, frame / HZ)
+    const left = arms.left!, right = arms.right!
+    const distance = segmentDistance(left.wrist, left.elbow, right.wrist, right.elbow, pair)
+    assert.ok(distance > radius(pair.s) + radius(pair.t), `Forearms at ${frame / HZ}s`)
+  }
+  const { arms } = bodyAt(r.body, (4 + 2 * (3.43 - 1)) * eighth)
+  assert.ok(arms.right!.elbow.y > arms.left!.elbow.y + 80)
 })
 
 test('arm smoothing reduces backtracking without sacrificing attacks or MIDI fidelity', () => {

@@ -7,7 +7,7 @@ import { scoreBook } from '../src/engine/book.ts'
 import { passage } from '../src/engine/explore.ts'
 import { readMidi, writeMidi } from '../src/engine/midi.ts'
 import { markedXML, notationFor, readMusicXML } from '../src/engine/musicxml.ts'
-import { pedalAt, pedalTiming } from '../src/engine/pedal.ts'
+import { pedalAt, pedalTiming, pedalToggle } from '../src/engine/pedal.ts'
 import { asCsv, pedalCsv } from '../src/engine/report.ts'
 import { ringingEnd, simulate } from '../src/engine/simulate.ts'
 import type { PedalSpan } from '../src/engine/types.ts'
@@ -15,6 +15,60 @@ import type { PedalSpan } from '../src/engine/types.ts'
 const xml = readFileSync(new URL('../examples/study.musicxml', import.meta.url), 'utf8')
 const score = readMusicXML(xml, 'study')
 const timing = (pedal: PedalSpan[]) => pedalTiming({ ...score, pedal })
+
+test('the press cancels the entire region; interior notes set, move and clear its release', () => {
+  const [first, middle, last] = score.notes.slice(2, 5)
+  const on = pedalToggle(score, first)
+  assert.equal(on.label, 'Pedal on')
+  assert.equal(on.selected, false)
+  const held = { ...score, pedal: on.pedal }
+  const cancel = pedalToggle(held, first)
+  assert.equal(cancel.label, 'Pedal on')
+  assert.equal(cancel.selected, true)
+  assert.deepEqual(cancel.pedal, [])
+  const stop = pedalToggle(held, last)
+  assert.equal(stop.label, 'Pedal off')
+  assert.equal(stop.selected, false)
+  const shorter = pedalToggle({ ...score, pedal: stop.pedal }, middle)
+  assert.equal(shorter.pedal?.[0].end, middle.end)
+  assert.deepEqual(pedalToggle({ ...score, pedal: shorter.pedal }, middle).pedal, on.pedal)
+  assert.deepEqual(pedalToggle({ ...score, pedal: shorter.pedal }, first).pedal, [])
+})
+
+test('sustain catches a short measured strike and stops after the selected note without losing later presses', () => {
+  const later = { start: 3, end: 4 }
+  const original = { ...score, pedal: [later] }
+  const note = score.notes[2]
+  const hit = { ...note, start: .012, end: .032 }
+  const on = pedalToggle(original, note, hit)
+  assert.ok(on.pedal && on.pedal[0].start > hit.start && on.pedal[0].start < hit.end)
+  assert.equal(on.pedal[0].end, later.start)
+  const stop = score.notes[4]
+  const off = pedalToggle({ ...original, pedal: on.pedal }, stop)
+  assert.deepEqual(off.pedal, [{ ...on.pedal[0], end: stop.end }, later])
+  assert.deepEqual(pedalToggle({ ...original, pedal: off.pedal }, note, { ...hit, start: .055, end: .2 }).pedal, [later])
+  assert.equal(ringingEnd(hit, off.pedal), stop.end)
+  assert.equal(pedalAt(off.pedal!, stop.start), 0)
+  assert.equal(pedalAt(off.pedal!, stop.end), -1)
+  assert.deepEqual(pedalToggle({ ...original, pedal: off.pedal }, stop).pedal, on.pedal)
+  assert.deepEqual(original.pedal, [later])
+})
+
+test('edited sustain replaces imported directions while keeping other pedals, notation and tempo', () => {
+  const source = xml.replace('<note>', `<direction><direction-type><pedal type="sostenuto"/></direction-type></direction>
+    <sound damper-pedal="yes" soft-pedal="yes"/><sound damper-pedal="no"><offset>2</offset></sound>
+    <direction><direction-type><pedal type="stop"/></direction-type><offset>4</offset></direction><note>`)
+  const original = readMusicXML(source, 'original')
+  const pedal = [{ start: .04, end: 1.875 }, { start: 2.54, end: 3.75 }]
+  const saved = notationFor({ ...original, pedal, pedalEdited: true }, {}).xml
+  const updated = readMusicXML(saved, 'updated')
+  assert.deepEqual(updated.pedal, pedal)
+  assert.deepEqual(updated.sostenuto, original.sostenuto)
+  assert.deepEqual(updated.soft, original.soft)
+  assert.deepEqual(updated.notes, original.notes)
+  assert.deepEqual(updated.notation?.fingers, original.notation?.fingers)
+  assert.match(saved, /Five fingers in C/)
+})
 
 test('overlapping pedal controllers stay independent on both MIDI channels and through MusicXML', () => {
   const commands = {

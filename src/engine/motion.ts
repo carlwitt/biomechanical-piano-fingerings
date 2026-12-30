@@ -1,4 +1,4 @@
-import { DOF, neutral, Rig, padRadius, limits, rad } from './hand.ts'
+import { DOF, lengths, neutral, Rig, padRadius, limits, rad } from './hand.ts'
 import type { Chain, NativeLink } from './hand.ts'
 import { betweenSharps, keyFor, OFF, ON, SHARP_FLAT_FRONT, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
 import { clearanceTime, MIN_HOLD } from './transfer.ts'
@@ -17,6 +17,7 @@ export interface Gesture {
   release: number
   deep?: boolean
   position?: 'front' | 'over'
+  exchange?: boolean
   contactZ?: number
   holdDepth?: number
 }
@@ -26,6 +27,7 @@ export const PRE = 15
 export interface HandMotion {
   side: Side
   scale: number
+  manoLengths?: number[][]
   anchors: Anchor[]
   tracks: Gesture[][]
   controls: Float64Array[]
@@ -51,6 +53,7 @@ export function motionFor(
   side: Side,
   scale: number,
   pedal: PedalSpan[] = [],
+  manoLengths?: number[][],
 ): HandMotion | undefined {
   const anchors = plan.anchors[side]
   if (!anchors.length) return
@@ -177,7 +180,7 @@ export function motionFor(
       )
         g.deep = true
     }
-  return { side, scale, anchors, tracks, controls: [] }
+  return { side, scale, manoLengths, anchors, tracks, controls: [] }
 }
 
 // When one hand repeats a natural and the other plays across it, give
@@ -217,7 +220,13 @@ export function separateRepeatedKey(motions: HandMotion[], withinScore = false) 
     }))
     m.clearance = { start: start - .15, end: stop + .15, limit: .25 }
   }
-  for (const g of repeated) {
+  positionCrossing(repeated, over)
+  return true
+}
+
+export function positionCrossing(front: Gesture[], over: Gesture[]) {
+  const first = front[0]
+  for (const g of front) {
     g.position = 'front'
     g.contactZ = -8
   }
@@ -225,14 +234,13 @@ export function separateRepeatedKey(motions: HandMotion[], withinScore = false) 
     g.position = 'over'
     if (g.key.black) continue
     // Leave room to approach the first exchange from the preceding phrase.
-    if (g.key === first.key) g.contactZ = start > 0 && g.note.start < first.note.start ? -35 : -45
+    if (g.key === first.key) g.contactZ = first.note.start > .2 && g.note.start < first.note.start ? -35 : -45
     else if (g.note.finger === 1) g.contactZ = -39
     else {
       g.deep = true
       g.contactZ = -115
     }
   }
-  return true
 }
 
 // The reach estimate can place a natural behind the bevel. Compare that
@@ -276,6 +284,42 @@ export function restoreHolds(motions: HandMotion[], notes: Source[]) {
     }
   }
   return changed
+}
+
+// Split support, not the attack. Do this after release/reattack planning so
+// the two pads can overlap on the depressed key without asking it to reset.
+export function substituteFingers(m: HandMotion) {
+  const reach = (finger: number) => (m.manoLengths?.[finger - 1] ?? lengths(finger, 1)).reduce((a, b) => a + b)
+  for (const g of m.tracks.flat()) {
+    const { note, key } = g
+    const second = note.substitution
+    if (!second || g.exchange) continue
+    const middle = (note.start + note.end) / 2
+    const overlap = Math.min(.055, (note.end - note.start) / 4)
+    const track = m.tracks[second - 1]
+    const index = upperBound(track, middle, other => other.note.start)
+    const previous = track[index - 1], next = track[index]
+    const contact = middle - overlap
+    const lift = Math.min(note.end + OFF * .04, (next?.contact ?? Infinity) - .008)
+    if (overlap < MIN_HOLD || (previous && previous.lift > contact) ||
+        lift < middle + overlap || g.lift < middle) continue
+    m.coordinated = true
+    const front = key.black ? -74 : -12
+    const back = key.black ? -99 : -36
+    // The shorter finger takes the near end of the key.
+    const firstInFront = note.finger === 1 || (second !== 1 && reach(note.finger) < reach(second))
+    g.deep = false
+    g.exchange = true
+    g.contactZ = firstInFront ? front : back
+    g.lift = middle + overlap
+    g.release = .04
+    track.splice(index, 0, {
+      note: { ...note, finger: second, substitution: undefined, start: middle },
+      key, contact, lift, stroke: .04, release: .04,
+      surface: key.top + padRadius(second, m.scale),
+      exchange: true, contactZ: firstInFront ? back : front,
+    })
+  }
 }
 
 function upperBound<T>(array: T[], t: number, when: (element: T) => number) {
@@ -379,8 +423,9 @@ export function interpolate(m: HandMotion, t: number) {
   return q
 }
 
-export function poseAt(m: HandMotion, t: number): HandPose {
-  const rig = new Rig(m.side, m.scale)
+export function poseAt(m: HandMotion, t: number, rotations?: Float64Array): HandPose {
+  const rig = new Rig(m.side, m.scale, m.manoLengths)
+  rig.rotations = rotations
   if (m.frames) {
     const f = clamp(t * HZ - m.firstFrame!, 0, m.frames.length / DOF - 1)
     const a = DOF * Math.floor(f),

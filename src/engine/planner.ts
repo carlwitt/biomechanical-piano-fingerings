@@ -13,9 +13,20 @@ export interface Plan {
   travel: number
 }
 
+export function fingeringSignature(proposal: Plan) {
+  return proposal.assignments.map(n => n.id + ':' + n.side + ':' + n.finger +
+    (n.substitution ? '-' + n.substitution : '')).join(',')
+}
+
+function supportAt(n: Fingering, time: number) {
+  return n.substitution && n.finger !== n.substitution && time >= (n.start + n.end) / 2
+    ? { ...n, finger: n.substitution } : n
+}
+
 interface Placement {
   note: Source
   finger: number
+  substitution?: number
   target?: Point // locked for an already sounding note
 }
 type State = {
@@ -79,14 +90,14 @@ function fitHand(placements: Placement[], side: Side, previous: Anchor | undefin
     const transition = travel ** 2 / (28 + 56 * available) ** 2
     let cost = preference + transition + .001 * (z - depth) ** 2
     const additions: Fingering[] = []
-    for (const { finger, note, target } of placements) {
+    for (const { finger, note, target, substitution } of placements) {
       const k = keyFor(note.pitch)!
-      const point = target ?? pressTarget(anchor, side, finger, k, scale)
-      const pose = solveDigit(anchor, side, finger, point, scale)
+      const point = target ?? pressTarget(anchor, side, finger, k, scale, settings.manoLengths)
+      const pose = solveDigit(anchor, side, finger, point, scale, settings.manoLengths)
       const offset = (point.x - x - neutralX(side, finger, scale)) / (24 * scale)
       cost += Math.min(120, postureCost(pose, finger)) + offset ** 2 * .7
       if (best && cost >= best.cost) return
-      if (!target) additions.push({ ...note, side, finger, target: point })
+      if (!target) additions.push({ ...note, side, finger, target: point, ...(substitution && { substitution }) })
     }
     best = { anchor, cost, travel, additions }
   }
@@ -153,17 +164,18 @@ export function referencePlan(notes: Source[], settings: Settings, fingers: Fing
     const time = group[0].start
     const slots = new Set(group.map(n => slotFor(fingers[n.id])))
     if (slots.size !== group.length) throw new FingeringError('Two notes need the same finger.', time)
-    held = held.filter(h => h.end > time + .010 && !slots.has(slotFor(h)) && !group.some(n => n.pitch === h.pitch))
+    held = held.map(h => supportAt(h, time))
+      .filter(h => h.end > time + .010 && !slots.has(slotFor(h)) && !group.some(n => n.pitch === h.pitch))
     for (const side of sides) {
       const incoming = group.filter(n => fingers[n.id].side === side)
       if (!incoming.length) continue
       const placements: Placement[] = held.filter(h => h.side === side)
         .map(h => ({ note: h, target: h.target, finger: h.finger }))
       for (const n of incoming) {
-        const { finger, overrideStaff } = fingers[n.id]
+        const { finger, substitution, overrideStaff } = fingers[n.id]
         const hand = requiredHand(n, settings)
         const note = overrideStaff || (hand && hand !== side) ? { ...n, handPin: side } : n
-        placements.push({ note, finger })
+        placements.push({ note, finger, substitution })
       }
       const fit = fitHand(placements, side, anchors[side].at(-1), time, settings)
       anchors[side].push(fit.anchor)
@@ -258,6 +270,9 @@ function validatePins(notes: Source[], settings: Settings, pins: PinMap) {
     if (!f) continue
     if (!['left','right'].includes(f.side) || (f.finger !== undefined && (!Number.isInteger(f.finger) || f.finger < 1 || f.finger > 5)))
       throw Error('Use a hand and a finger between 1 and 5.')
+    if (f.substitution !== undefined && (!f.finger || !Number.isInteger(f.substitution) ||
+        f.substitution < 1 || f.substitution > 5 || f.substitution === f.finger))
+      throw new FingeringError('A substitution needs two different fingers between 1 and 5.', n.start)
     if (settings.mode !== 'both' && f.side !== settings.mode)
       throw Error('This fingering uses a hand excluded by Model settings.')
     const side = requiredHand(n, settings)
@@ -310,6 +325,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
       const ending = sharedChords && previous.held.filter(n => sharedChords.has(n.id) &&
         n.end <= time + .010 && n.end > time - .12 && (!damper || n.end > damper.end))
       const ringing = previous.held.filter(n => n.end > time + .010 && !incoming.some(m => m.pitch === n.pitch))
+        .map(n => supportAt(n, time))
       // If the pedal will sustain these notes to their intended ends,
       // also evaluate releasing them to free the wrist for the next attack.
       const options = [ringing]
@@ -330,6 +346,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
         if (!options.some(o => !o.length)) options.push([])
       }
       for (const held of options) {
+        if (ringing.some(n => n.substitution && !held.includes(n))) continue
         const releases = ringing.filter(n => !held.includes(n)).map(n => ({
           id: n.id, end: Math.max(n.start + .04, (damper?.start ?? 0) + .005, time - .14),
           penalty: damper && n.end <= damper.end + .002 ? 10 : 22 + Math.min(8, (n.end - time) * 5),
@@ -371,7 +388,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
                   .map(h => ({ note: h, target: h.target, finger: h.finger }))
                 for (const { slot, note } of hand) {
                   const finger = slot < 5 ? 5 - slot : slot - 4
-                  placements.push({ note, finger })
+                  placements.push({ note, finger, substitution: pins?.[note.id]?.substitution })
                 }
                 proposal = fitHand(placements, side, wrists[side], time, settings)
                 cache.set(key, proposal)
@@ -379,7 +396,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
               wrists[side] = proposal.anchor
               cost += proposal.cost
               travel += proposal.travel
-              const prior = previous.line[side]
+              const prior = previous.line[side]?.map(n => supportAt(n, time))
               const chord = proposal.additions
               if (prior) {
                 if (prior.length === 1 && chord.length === 1) cost += legatoCost(prior[0], chord[0])
@@ -390,7 +407,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
                 const from = previous.contacts[slotFor(n)]
                 if (predict && from) transfer += transferCost(from, n, distinct)
                 // Give a finger room to lift, especially on legato passages.
-                const repeat = previous.added.find(h => h.side === n.side && h.finger === n.finger)
+                const repeat = previous.added.find(h => h.side === n.side && supportAt(h, time).finger === n.finger)
                 if (repeat && repeat.pitch !== n.pitch) {
                   cost += 2.4 * clamp(1 - (time - repeat.end) / .16, 0, 1)
                   if (time - repeat.start < .085) cost += 18
@@ -410,7 +427,7 @@ function searchPlans(notes: Source[], settings: Settings, pedal: PedalSpan[], be
             // generally requires passing the thumb under the other fingers.
             // Reaching across with two long fingers incurs a larger cost.
             if (previous.added.length === 1 && added.length === 1) {
-              const a = previous.added[0], b = added[0]
+              const a = supportAt(previous.added[0], time), b = added[0]
               const connected = clamp(1 - (b.start - a.end) / .2, 0, 1)
               if (a.side !== b.side) {
                 if (Math.abs(b.pitch - a.pitch) < 6) cost += 1.1 * connected

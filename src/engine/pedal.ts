@@ -1,4 +1,4 @@
-import type { Pedals, PedalSpan, Score } from './types.ts'
+import type { Note, Pedals, PedalSpan, Score, Source } from './types.ts'
 
 // Left to right as seen by the pianist. Keep `pedal` for existing damper scores.
 export const pedals = [
@@ -17,7 +17,8 @@ export function scoreEnd(score: Score) {
 
 export function clipPedals(score: Score, start: number, end: number): Pedals {
   const overlaps = (p: PedalSpan) => p.start < end - 1e-8 && p.end > start + 1e-8
-  const clip = (p: PedalSpan) => ({ start: Math.max(p.start, start) - start, end: Math.min(p.end, end) - start })
+  const clip = (p: PedalSpan) => ({ start: Math.max(p.start, start) - start, end: Math.min(p.end, end) - start,
+    ...(p.pressId !== undefined && p.start >= start && { pressId: p.pressId }) })
   const sostenuto = score.sostenuto?.filter(overlaps).map(p => {
     if (p.start >= start) return { ...p, ...clip(p) }
     // Clipping makes later notes look like opening attacks. Don't latch them.
@@ -75,6 +76,47 @@ export function pedalAt(spans: PedalSpan[], time: number) {
     else hi = mid
   }
   return lo && time < spans[lo - 1].end ? lo - 1 : -1
+}
+
+export function pedalToggle(score: Score, note: Source, hit?: Note | null) {
+  const spans = score.pedal ?? []
+  // Catch the key after the attack, before even a short physical hold ends.
+  const attack = Math.max(note.start, hit?.start ?? note.start)
+  const release = Math.min(note.end, hit?.end ?? note.end)
+  // Use a common target for chord tones unless a late strike or early
+  // release requires moving the press inside the measured hold.
+  const target = note.start + .04
+  const catchAt = release <= attack ? note.start + Math.min(.04, (note.end - note.start) / 2)
+    : Math.min(target > attack ? target : attack + .04, (attack + release) / 2)
+  const pedal = spans.slice()
+  // Solver edits can move a measured strike. Only infer the attachment
+  // from timing for imported presses that have no source note ID.
+  const on = spans.findIndex((p, i) => {
+    if (i === 0 && score.pedalCut?.start) return false
+    if (p.pressId !== undefined) return p.pressId === note.id ||
+      (p.start >= note.start && p.start < note.end && score.notes.some(n => n.id === p.pressId && n.start === note.start))
+    return p.start >= note.start - 1e-8 && p.start < note.end && p.start <= target + .001 &&
+      !score.notes.some(n => n.start > note.start + 1e-8 && n.start <= p.start + 1e-8)
+  })
+  if (on >= 0) {
+    pedal.splice(on, 1)
+    return { label: 'Pedal on', selected: true, pedal, title: 'Delete this entire sustain region' }
+  }
+  const i = pedalAt(spans, note.start)
+  const active = spans[i]
+  const next = spans.findIndex(p => p.start > note.start)
+  const limit = next < 0 ? scoreEnd(score) : spans[next].start
+  if (!active) {
+    const start = Math.min(catchAt, (note.start + limit) / 2)
+    pedal.splice(next < 0 ? pedal.length : next, 0, { start, end: limit, pressId: note.id })
+    return { label: 'Pedal on', selected: false, pedal, title: 'Catch this note just after the attack' }
+  }
+  const selected = Math.abs(active.end - note.end) < 1e-8
+  const end = selected ? limit : Math.min(limit, note.end)
+  const unchanged = Math.abs(end - active.end) < 1e-8
+  pedal[i] = { ...active, end }
+  return { label: 'Pedal off', selected, pedal: unchanged ? undefined : pedal,
+    title: unchanged ? 'Sustain already ends here' : selected ? 'Remove this pedal release' : 'Release sustain at the end of this note' }
 }
 
 export function pedalFlags(p: PedalEvent) {

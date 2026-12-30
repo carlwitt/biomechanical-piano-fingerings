@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
 import { assess, choicesOf, simulateFingering } from '../src/engine/ergonomics.ts'
 import { DOF, limits, Rig } from '../src/engine/hand.ts'
+import { anatomy } from '../src/engine/myohand.ts'
 import { examples } from '../src/engine/examples.ts'
 import { HZ, simulate } from '../src/engine/simulate.ts'
 import { poseAt } from '../src/engine/motion.ts'
@@ -24,6 +26,31 @@ test('MyoHand axes, offsets and radians reproduce independent MuJoCo FK fixtures
           assert.ok(Math.hypot((side === 'left' ? -x : x) - u, y - v, z - w) < 1e-8)
         }),
       )
+    }
+  }
+})
+
+test('knuckles have no independent twist and PIP/DIP and thumb MCP/IP are pure hinges', () => {
+  const fixtures = JSON.parse(readFileSync(new URL('../research/fk-reference.json', import.meta.url), 'utf8'))
+  for (const side of ['left', 'right'] as const) {
+    const rig = new Rig(side, 1)
+    rig.rotations = new Float64Array(15 * 9)
+    for (const { q } of fixtures) {
+      rig.evaluate(Float64Array.of(0, 0, 0, ...q, 0))
+      const turn = (k: number) => new Quaternion().setFromAxisAngle(new Vector3().fromArray(anatomy.axes[k]), q[k])
+      for (let finger = 0; finger < 5; finger++) {
+        const k = 3 + finger * 4
+        const expected = [turn(k).multiply(turn(k + 1)), turn(k + 2), turn(k + 3)]
+        // Remove the parent frame (including the left-hand reflection) before measuring rotation.
+        let parent = new Matrix3().fromArray(rig.palm).transpose()
+        for (const [j, allowed] of expected.entries()) {
+          const child = new Matrix3().fromArray(rig.rotations, (3 * finger + j) * 9).transpose()
+          const local = parent.transpose().multiply(child)
+          const actual = new Quaternion().setFromRotationMatrix(new Matrix4().setFromMatrix3(local))
+          assert.ok(actual.angleTo(allowed) < 1e-6, `${side} finger ${finger + 1}, joint ${j + 1} rotated off axis`)
+          parent = child
+        }
+      }
     }
   }
 })

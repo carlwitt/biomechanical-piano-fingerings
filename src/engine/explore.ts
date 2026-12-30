@@ -1,4 +1,4 @@
-import { alternativePlans, type Plan } from './planner.ts'
+import { alternativePlans, fingeringSignature } from './planner.ts'
 import { clipPedals, scoreEnd } from './pedal.ts'
 import { solve, planningSettings, simulate, type Evaluation, type Result } from './simulate.ts'
 import type { PinMap, Score, Settings } from './types.ts'
@@ -30,9 +30,7 @@ export function passage(score: Score, start: number, end: number): Score {
     timeOffset: (score.timeOffset ?? 0) + start }
 }
 
-export function fingeringSignature(proposal: Plan) {
-  return proposal.assignments.map(n => n.id + ':' + n.side + ':' + n.finger).join(',')
-}
+export { fingeringSignature }
 
 // Excerpts keep source IDs, so constraints outside the excerpt are irrelevant.
 export function pinsFor(score: Score, pins: PinMap): PinMap {

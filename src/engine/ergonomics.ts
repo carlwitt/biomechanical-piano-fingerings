@@ -1,6 +1,7 @@
-import type { Plan } from './planner.ts'
-import { replayReference, solve, simulate, type Evaluation, type Result } from './simulate.ts'
-import { completeFingering, fitsPin, sides } from './types.ts'
+import { alternativePlans, FingeringError, plan, type Plan } from './planner.ts'
+import { planningSettings, replayReference, solve, simulate, type Evaluation, type Result } from './simulate.ts'
+import { completeFingering, fitsPin, handOnly, requiredHand, sides } from './types.ts'
+import { fingeringSignature } from './explore.ts'
 import type { Score, Settings, PinMap } from './types.ts'
 import { assess, compareGrades } from './assessment.ts'
 export { assess, choicesOf } from './assessment.ts'
@@ -28,6 +29,7 @@ export function simulateFingering(score: Score, settings: Settings, pins: PinMap
       automatic.settings.armInertia !== settings.armInertia ||
       !!automatic.muscles !== !!context?.scoreMuscles ||
       automatic.settings.scale !== settings.scale ||
+      automatic.settings.manoLengths !== settings.manoLengths ||
       automatic.settings.lockStaffHands !== settings.lockStaffHands)
   )
     automatic = undefined
@@ -57,7 +59,7 @@ export function editPlan(score: Score, settings: Settings, pins: PinMap, baselin
       if (
         !prior.length ||
         prior.length !== now.length ||
-        !prior.every((n, i) => n.id === now[i].id && n.finger === now[i].finger)
+        !prior.every((n, i) => n.id === now[i].id && n.finger === now[i].finger && n.substitution === now[i].substitution)
       )
         continue
       const combined = {
@@ -73,4 +75,68 @@ export function editPlan(score: Score, settings: Settings, pins: PinMap, baselin
     }
   }
   return trial
+}
+
+// A pin edit keeps the displayed digits as temporary constraints. Release
+// only the two surrounding attacks on either side for local suggestions.
+function editPins(score: Score, settings: Settings, pins: PinMap, current: PinMap, neighbors: boolean, conflict?: number) {
+  const fixed: PinMap = {}
+  const centers = new Set<number>()
+  for (const n of score.notes) {
+    const pin = pins[n.id], prior = current[n.id]
+    const side = pin?.side ?? requiredHand(n, settings) ?? prior?.side
+    if (pin?.finger) fixed[n.id] = pin
+    else if (side && prior?.finger && prior.side === side)
+      fixed[n.id] = { side, finger: prior.finger, overrideStaff: !!handOnly(pin) }
+    else if (pin) fixed[n.id] = pin
+    if (n.start === conflict || !prior || side !== prior.side ||
+        (pin?.finger && (prior.finger !== pin.finger || prior.substitution !== pin.substitution)))
+      centers.add(n.id)
+  }
+  if (!neighbors) return fixed
+  for (const side of sides) {
+    const line = score.notes.filter(n => fixed[n.id]?.side === side || current[n.id]?.side === side)
+    const times = [...new Set(line.map(n => n.start))].sort((a, b) => a - b)
+    const nearby = new Set<number>()
+    for (const n of line) if (centers.has(n.id)) {
+      const i = times.indexOf(n.start)
+      for (const t of times.slice(Math.max(0, i - 2), i + 3)) nearby.add(t)
+    }
+    for (const n of line) if (nearby.has(n.start)) {
+      if (pins[n.id]) fixed[n.id] = pins[n.id]
+      else delete fixed[n.id]
+    }
+  }
+  return fixed
+}
+
+export function solveEdit(score: Score, settings: Settings, pins: PinMap, current: PinMap, context: Evaluation = {}) {
+  const forecast = planningSettings(settings)
+  const draft = editPins(score, settings, pins, current, false)
+  let proposal: Plan
+  try {
+    proposal = plan(score.notes, forecast, score.pedal, undefined, draft, score.unisons)
+  } catch (error) {
+    // A newly pinned chord tone may occupy a free neighbor's finger.
+    if (!(error instanceof FingeringError)) throw error
+    proposal = plan(score.notes, forecast, score.pedal, undefined,
+      editPins(score, settings, pins, current, true, error.time), score.unisons)
+  }
+  return simulate(score, settings, proposal, context)
+}
+
+export function* neighboringEdits(score: Score, settings: Settings, pins: PinMap, current: PinMap,
+  excluded: string[], context: Evaluation = {}) {
+  const fixed = editPins(score, settings, pins, current, true)
+  if (score.notes.every(n => fixed[n.id]?.finger)) return
+  const plans = alternativePlans(score.notes, planningSettings(settings), score.pedal, 8, fixed, score.unisons)
+  const seen = new Set(excluded)
+  let tested = 0
+  for (const proposal of plans) {
+    const signature = fingeringSignature(proposal)
+    if (seen.has(signature)) continue
+    seen.add(signature)
+    yield simulate(score, settings, proposal, context)
+    if (++tested === 2) return
+  }
 }

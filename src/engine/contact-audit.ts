@@ -1,7 +1,7 @@
 import { ON, RELEASE, strokeTime, type Keyboard, type Pad } from './keyboard.ts'
 import { HZ } from './motion.ts'
 import { thumbCrossing } from './scale.ts'
-import type { Fingering, Source } from './types.ts'
+import type { Fingering, Source, Strike } from './types.ts'
 
 // Thumb nail outside a crossing costs a little comfort but is not a failure.
 export const thumbNailPenalty = (samples: number) => Math.min(2, 5 * samples / HZ)
@@ -40,11 +40,29 @@ export class ContactAudit {
   private notes: Source[][]
   private crossing: Set<number>
   private cursor = new Uint32Array(88)
+  private changes = new Map<number, { note: Fingering; takeover?: number; failed: boolean }>()
 
   constructor(notes: Source[], assignments: Fingering[] = []) {
     this.notes = Array.from({ length: 88 }, () => [])
     for (const note of notes) this.notes[note.pitch - 21]?.push(note)
     this.crossing = crossingThumbs(assignments)
+    for (const note of assignments) if (note.substitution)
+      this.changes.set(note.id, { note, failed: false })
+  }
+
+  verifyChanges(pairs: (Strike | null)[], notes: Source[]) {
+    if (!this.changes.size) return true
+    let verified = 0
+    for (const [i, n] of notes.entries()) {
+      const change = this.changes.get(n.id), hit = pairs[i]
+      if (!change || change.failed || !hit || change.takeover === undefined ||
+          hit.side !== change.note.side || hit.finger !== change.note.finger ||
+          change.takeover - hit.start < .04 || hit.end - change.takeover < .04 || hit.end < n.end - .04) continue
+      hit.substitution = change.note.substitution
+      hit.takeover = change.takeover
+      verified++
+    }
+    return verified === this.changes.size
   }
 
   // A single key can lose support and be loaded by the wrong surface at once.
@@ -84,6 +102,15 @@ export class ContactAudit {
         continue
       }
       if (t >= note.start + .05 && t < note.end - .05 && depth < HOLD_DEPTH) this.flag('shallow', board, i, frame)
+      const change = this.changes.get(note.id)
+      if (change && t >= note.start + .04 && t < note.end - .04) {
+        const owner = board.owners[i]
+        if (depth < ON || owner?.side !== change.note.side || owner.region === 'link' ||
+            (owner.finger !== change.note.finger && owner.finger !== change.note.substitution))
+          change.failed = true
+        else if (owner.finger === change.note.substitution) change.takeover ??= t
+        else change.takeover = undefined
+      }
       if (depth < ON && !(depth > 0 && t >= note.start && t < note.end)) continue
       const region = board.owners[i]?.region
       if (region === 'nail') this.flag('nail', board, i, frame)

@@ -63,3 +63,13 @@ export const pedalStudy: Score = {
 
 export const rightScale = scaleDemo('right'), leftScale = scaleDemo('left')
 export const examples = [study(), rightScale, chords(), pedalStudy, leftScale]
+
+// Contrary motion with simultaneous, connected attacks in both hands.
+// The pedal spans all six pairs so the physical handoffs can be checked separately.
+export const mirrorStudy: Score = {
+  ...scoreFromNotes('Contrary motion', 86, [[55, 52, 48, 50, 53, 55], [60, 64, 67, 65, 62, 60]]
+    .flatMap((line, hand) => line.map((pitch, i) => ({
+      pitch, staff: hand ? 1 : 2, velocity: 75, start: (i + 1) * .35, end: (i + 2) * .35,
+    })))),
+  pedal: [{ start: 0, end: 2.5 }],
+}

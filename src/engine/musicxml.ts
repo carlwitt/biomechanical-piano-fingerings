@@ -96,9 +96,17 @@ function pedalCommand(mark: XmlElement, sostenuto: Set<string>) {
   return { name, kind: type === 'sostenuto' ? 'start' : type } as const
 }
 
+function damperNumber(part: XmlElement) {
+  const used = new Set(descendants(part, 'pedal').filter(mark => mark.getAttribute('type') === 'sostenuto')
+    .map(mark => mark.getAttribute('number') ?? '1'))
+  let number = 1
+  while (used.has(String(number))) number++
+  return number
+}
+
 // Playback-only damper instructions also need a printable direction.
 // Leave the original sound, tempo and dynamics intact.
-function markSound(item: XmlElement, type: string, staff: number, offset: number) {
+function markSound(item: XmlElement, type: string, staff: number, offset: number, number: number) {
   const doc = item.ownerDocument!
   const direction = doc.createElement('direction')
   direction.setAttribute('placement', 'below')
@@ -107,6 +115,7 @@ function markSound(item: XmlElement, type: string, staff: number, offset: number
   mark.setAttribute('type', type)
   mark.setAttribute('line', 'yes')
   mark.setAttribute('sign', type === 'start' ? 'yes' : 'no')
+  if (number !== 1) mark.setAttribute('number', String(number))
   group.appendChild(mark)
   direction.appendChild(group)
   if (offset) {
@@ -144,6 +153,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
     transpose: 0,
     ties: new Map<string, Attack>(),
     sostenuto: new Set<string>(),
+    damper: damperNumber(part),
   }))
   const indices = new Map<XmlElement, Attack>()
   const separateStaves = parts.length === 2 && state.every((s) => !s.grandStaff)
@@ -211,7 +221,7 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
             commands[name].push({
               quarter: Math.max(0, barStart + pos + offset / st.divisions),
               kind: pedal === 'yes' || Number(pedal) >= 50 ? 'start' : 'stop',
-              print: name === 'pedal' ? (type) => markSound(item, type, st.grandStaff ? 2 : 1, offset) : undefined,
+              print: name === 'pedal' ? (type) => markSound(item, type, st.grandStaff ? 2 : 1, offset, st.damper) : undefined,
             })
           }
           continue
@@ -287,7 +297,8 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
         if (!held) attacks.push(n)
         if (ties.includes('start')) st.ties.set(key, n)
         else st.ties.delete(key)
-        const f = one(item, 'fingering')
+        const markings = descendants(item, 'fingering')
+        const f = markings.find(mark => mark.getAttribute('substitution') !== 'yes')
         const meta = descendants(item, 'technical')
           .flatMap((t) => Array.from(t.childNodes))
           .find((c) => c.nodeType === 8 && handComment.test(c.nodeValue ?? ''))
@@ -302,6 +313,13 @@ export function readMusicXML(input: Uint8Array | string, name: string): Score {
               : 'right'
             : (n.staffHand ?? (pitch < 60 ? 'left' : 'right'))
           n.choice = { side, finger: digit }
+          const substitute = markings.find(mark => mark.getAttribute('substitution') === 'yes')
+          if (substitute) {
+            const second = Number(substitute.textContent?.trim())
+            if (!Number.isInteger(second) || second < 1 || second > 5 || second === digit)
+              throw Error('A substitution needs two different fingers between 1 and 5.')
+            n.choice.substitution = second
+          }
           if (hint?.[2] === ' override') n.choice.overrideStaff = true
           n.pinned = !!hint && (!hint[2] || hint[2] === ' override')
         }
@@ -472,6 +490,12 @@ export function markedXML(source: Notation, fingers: PinMap, display = false, pi
     if (!f.finger) return
     mark.textContent = String(f.finger)
     tech.appendChild(mark)
+    if (f.substitution) {
+      const second = mark.cloneNode(false) as XmlElement
+      second.setAttribute('substitution', 'yes')
+      second.textContent = String(f.substitution)
+      tech.appendChild(second)
+    }
   })
   if (display) {
     moveToHands(root, source, pins)
@@ -553,10 +577,86 @@ export function midiStaff(n: Source, fingers: FingeringMap): 1 | 2 {
   return hand === 'left' ? 2 : 1
 }
 
+function sustainDirections(score: Score, bars: number[], divisions: number[], staff: number, number = 1) {
+  const directions = divisions.map(() => '')
+  const id = number === 1 ? '' : ` number="${number}"`
+  function direction(t: number, kind: 'start' | 'stop' | 'change' | 'lift') {
+    const q = quarterAt(score, t)
+    const bar = clamp(bars.findLastIndex(start => start <= q + 1e-8), 0, directions.length - 1)
+    const offset = (Math.max(0, q - bars[bar]) * divisions[bar]).toFixed(8)
+    // A retake prints once, but retains the separate playback lift.
+    if (kind === 'lift') {
+      directions[bar] += `<sound damper-pedal="no"><offset>${offset}</offset></sound>`
+      return
+    }
+    directions[bar] += `<direction placement="below"><direction-type><pedal type="${kind}" line="yes" sign="${
+      kind === 'start' ? 'yes' : 'no'
+    }"${id}/></direction-type><offset sound="yes">${offset}</offset><staff>${staff}</staff>` +
+      `<sound damper-pedal="${kind === 'stop' ? 'no' : 'yes'}"/></direction>`
+  }
+  const spans = score.pedal ?? []
+  const retake = (i: number) =>
+    i > 0 && i < spans.length && spans[i].start - spans[i - 1].end < pedalReference.up
+  for (const [i, p] of spans.entries()) {
+    direction(p.start, retake(i) ? 'change' : 'start')
+    if (!retake(i + 1)) direction(p.end, 'stop')
+    else if (spans[i + 1].start > p.end) direction(p.end, 'lift')
+  }
+  return directions
+}
+
+// Replace only the damper track. Keep voices, ties, dynamics, other pedals
+// and the original divisions, which can change between measures.
+function editedSustain(score: Score, source: Notation) {
+  const root = parse(source.xml)
+  const parts = children(root, 'part')
+  for (const part of parts) {
+    const sostenuto = new Set<string>()
+    for (const mark of descendants(part, 'pedal')) {
+      const number = mark.getAttribute('number') ?? '1'
+      if (pedalCommand(mark, sostenuto)?.name === 'sostenuto' || sostenuto.has(number)) continue
+      const group = mark.parentNode as XmlElement
+      const direction = group.parentNode as XmlElement
+      group.removeChild(mark)
+      if (!children(group).length) direction.removeChild(group)
+      if (!children(direction, 'direction-type').length) {
+        for (const sound of children(direction, 'sound')) direction.parentNode!.insertBefore(sound, direction)
+        direction.parentNode!.removeChild(direction)
+      }
+    }
+    for (const sound of descendants(part, 'sound')) {
+      if (!sound.hasAttribute('damper-pedal')) continue
+      sound.removeAttribute('damper-pedal')
+      if (!sound.attributes.length && children(sound).every(c => c.localName === 'offset'))
+        sound.parentNode!.removeChild(sound)
+    }
+  }
+  const part = parts[0]
+  const bars = children(part, 'measure')
+  let div = 1
+  const anchors = bars.map(bar => children(bar).find(c => !['print', 'attributes'].includes(c.localName!)) ?? null)
+  const divisions = bars.map((bar, i) => {
+    let start = div
+    for (const item of children(bar)) {
+      if (item === anchors[i]) start = div
+      if (item.localName === 'attributes' && value(item, 'divisions')) div = Number(value(item, 'divisions'))
+    }
+    return anchors[i] ? start : div
+  })
+  const staff = Number(value(part, 'staves')) === 2 ? 2 : 1
+  const directions = sustainDirections(score, source.barQuarters, divisions, staff, damperNumber(part))
+  for (const [i, xml] of directions.entries()) {
+    if (!xml) continue
+    for (const node of children(parse('<measure>' + xml + '</measure>')))
+      bars[i].insertBefore(root.ownerDocument!.importNode(node, true), anchors[i])
+  }
+  return { ...source, xml: serialize(root) }
+}
+
 // Quantize only the engraved copy. The imported MIDI and its clock remain
 // the source for every IK run. Split notes at bars and tie the fragments.
 export function notationFor(score: Score, fingers: FingeringMap): Notation {
-  if (score.notation) return score.notation
+  if (score.notation) return score.pedalEdited ? editedSustain(score, score.notation) : score.notation
   const grid = 8
   const changes = (score.meters ?? []).map((m) => ({ ...m, tick: Math.round(m.quarter * grid) }))
   const initialMeter = changes.length ? [4, 4] : (score.meter ?? [4, 4])
@@ -639,36 +739,7 @@ export function notationFor(score: Score, fingers: FingeringMap): Notation {
   let xml =
     '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">'
   const bars = Array.from({ length: count }, () => [] as (typeof notes)[])
-  const directions = Array.from({ length: count }, () => '')
-  function pedalDirection(t: number, kind: 'start' | 'stop' | 'change' | 'lift') {
-    const tick = precise(t)
-    const measure = barAt(tick + 1e-8)
-    const offset = Math.max(0, tick - boundaries[measure]).toFixed(8)
-    // Closely spaced release/press pairs share one printed retake, while
-    // the two playback commands retain their independent times.
-    if (kind === 'lift') {
-      directions[measure] += '<sound damper-pedal="no"><offset>' + offset + '</offset></sound>'
-      return
-    }
-    directions[measure] +=
-      '<direction placement="below"><direction-type><pedal type="' +
-      kind +
-      '" line="yes" sign="' +
-      (kind === 'start' ? 'yes' : 'no') +
-      '"/></direction-type><offset sound="yes">' +
-      offset +
-      '</offset><staff>2</staff><sound damper-pedal="' +
-      (kind === 'stop' ? 'no' : 'yes') +
-      '"/></direction>'
-  }
-  const spans = score.pedal ?? []
-  const retake = (i: number) =>
-    i > 0 && i < spans.length && spans[i].start - spans[i - 1].end < pedalReference.up
-  for (const [i, p] of spans.entries()) {
-    pedalDirection(p.start, retake(i) ? 'change' : 'start')
-    if (!retake(i + 1)) pedalDirection(p.end, 'stop')
-    else if (spans[i + 1].start > p.end) pedalDirection(p.end, 'lift')
-  }
+  const directions = sustainDirections(score, boundaries.map(t => t / grid), bars.map(() => grid), 2)
   for (const { name, attribute } of pedals) {
     if (name === 'pedal') continue
     for (const p of score[name] ?? []) {

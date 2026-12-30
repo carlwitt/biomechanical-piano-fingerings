@@ -5,8 +5,9 @@ import { PARTS } from './hand.ts'
 import { largestPart, STRIDE } from './stress.ts'
 import { pedalAt, pedalFlags } from './pedal.ts'
 
-type Digit = { side: Side; finger: number }
-export const digit = (d?: Digit | null) => d ? (d.side === 'left' ? 'L' : 'R') + d.finger : ''
+type Digit = { side: Side; finger: number; substitution?: number }
+export const digit = (d?: Digit | null) => d ? (d.side === 'left' ? 'L' : 'R') + d.finger +
+  (d.substitution ? '–' + d.substitution : '') : ''
 export function peakTransfer(result: Result) {
   const { transfer } = result.measures
   const index = largestPart(transfer, 0, transfer.length)

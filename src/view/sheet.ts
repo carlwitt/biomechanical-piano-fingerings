@@ -3,7 +3,8 @@ import { assess, choicesOf, compareGrades } from '../engine/assessment.ts'
 import { fingeringSignature, pinsFor } from '../engine/explore.ts'
 import { barTimes } from '../engine/book.ts'
 import { markedXML, notationFor } from '../engine/musicxml.ts'
-import type { Result } from '../engine/simulate.ts'
+import { pedalToggle } from '../engine/pedal.ts'
+import { HZ, pedalPlayback, type Result } from '../engine/simulate.ts'
 import {
   completeFingering,
   pitchName,
@@ -17,6 +18,7 @@ import {
   handOnly,
   type FingeringMap,
   type Notation,
+  type Score,
   type Side,
 } from '../engine/types.ts'
 import Simulator from '../worker.ts?worker&inline'
@@ -26,12 +28,14 @@ import { pedalStaff } from './pedals.ts'
 
 const $ = (id: string) => document.getElementById(id)!
 const button = (id: string) => $(id) as HTMLButtonElement
-const digit = (f?: Pin) => (f ? (f.side === 'left' ? 'L' : 'R') + (f.finger ?? '·') : '–')
+const digits = (f: Pin) => (f.finger ?? '·') + (f.substitution ? '–' + f.substitution : '')
+const digit = (f?: Pin) => (f ? (f.side === 'left' ? 'L' : 'R') + digits(f) : '–')
 type Evaluation = ReturnType<typeof assess>
 type Trial = { label: string; result: Result; grade: Evaluation; choices: FingeringMap }
 type Reference = { choices: FingeringMap; plan?: Result['solution'] }
+type Sustain = Pick<Score, 'pedal' | 'pedalCut' | 'pedalEdited'>
 type Simulation = { kind: 'preview'; label: string; reference: Reference } |
-  { kind: 'auto' | 'edit'; fixed: PinMap } | { kind: 'search' }
+  { kind: 'auto' | 'edit'; fixed: PinMap; solveFree?: boolean } | { kind: 'search' }
 
 export function sheetMusic(
   seek: (t: number, adjacent?: boolean) => void,
@@ -68,15 +72,38 @@ export function sheetMusic(
     job: Worker | undefined,
     pending: Simulation | undefined,
     status = ''
+  let idleWorker: Worker | undefined
+  let background: Worker | undefined, neighborTimer: number | undefined
+  // Scoped to this score and model. Keep a small history for undo and re-entry.
+  const history = new Map<string, Trial>()
+  function pinKey() {
+    return JSON.stringify(Object.entries(pins).map(([id, p]) => [id, p.side, p.finger, p.substitution, !!p.overrideStaff]))
+  }
+  function remember(trial: Trial) {
+    if (!trial.grade.possible || !compatible(trial)) return
+    const key = pinKey()
+    history.delete(key)
+    history.set(key, trial)
+    // Long passages can occupy hundreds of MB each. Bound the total
+    // duration as well as the number of retained full-resolution replays.
+    let seconds = 0
+    for (const entry of history.values()) seconds += entry.result.duration
+    while (history.size > 6 || seconds > 90) {
+      const oldest = history.keys().next().value!
+      seconds -= history.get(oldest)!.result.duration
+      history.delete(oldest)
+    }
+  }
   const seen = new Map<string, string>()
   const references = new Map<string, Reference>()
   const excluded = new Set<string>()
-  const edits: { id: number; previous?: Pin }[] = []
+  const edits: ({ id: number; previous?: Pin } | { id: number; sustain: Sustain })[] = []
   const heads = new Map<number, SVGElement[]>(),
     marks = new Map<number, HTMLButtonElement>()
   const buttons = new Map<HTMLButtonElement, Choice>()
   let playing = new Set<number>()
   let syncPedal: ((time: number) => void) | undefined
+  let drawPedal: (() => void) | undefined
 
   function addReference(label: string, choices: FingeringMap, plan?: Result['solution']) {
     if (!references.has(label)) {
@@ -167,9 +194,9 @@ export function sheetMusic(
     playback.disabled = !!job && !previewing
     playback.setAttribute('aria-busy', String(!!job))
     playback.value = previewing ?? preview?.label ?? current.label
-    $('playback-status').textContent = previewing ? 'Preparing preview…' : autoSolving ? 'Solving pins…' :
-      preview ? 'Preview · Sheet: ' + current.label : ''
-    $('cancel-preview').hidden = !autoSolving && !previewing
+    $('playback-status').textContent = previewing ? 'Preparing preview…' : autoSolving ? 'Checking fingering…' :
+      background ? 'Checking nearby fingerings…' : preview ? 'Preview · Sheet: ' + current.label : ''
+    $('cancel-preview').hidden = !autoSolving && !previewing && !background
     const n = initial.score.notes[selected]
     const shared = sharedLabel(n.id)
     $('note-name').textContent = source?.labels[n.id] ?? pitchName(n.pitch)
@@ -199,12 +226,19 @@ export function sheetMusic(
     pin.title = fixed
       ? 'Release ' + (pins[n.id].finger ? digit(f) : pins[n.id].side + ' hand') + ' (Delete, Backspace or 0)'
       : 'Pin the displayed finger ' + digit(f)
+    const toggle = button('toggle-pedal')
+    const action = pedalToggle(initial.score, n, current.result.quality.pairs[selected])
+    toggle.textContent = action.label
+    toggle.setAttribute('aria-pressed', String(action.selected))
+    toggle.disabled = !!job || !action.pedal
+    toggle.title = action.title
     for (const [el, choice] of buttons) {
-      el.setAttribute('aria-pressed', String(digit(choice) === digit(f)))
+      el.setAttribute('aria-pressed', String(choice.side === f?.side &&
+        (choice.finger === f.finger || choice.finger === f.substitution)))
       el.disabled = lockedEdits || (!!locked && choice.side !== locked)
       const shortcut = choice.side === side ? String(choice.finger) : digit(choice)[0] + ' then ' + choice.finger
       el.title = 'Pin ' + choice.side + ' finger ' + choice.finger +
-        (locked && choice.side !== locked ? ' · Hand locked' : ' (' + shortcut + ')')
+        (locked && choice.side !== locked ? ' · Hand locked' : ' (' + shortcut + ') · Shift-click to substitute')
     }
     button('note-prev').disabled = selected === 0
     button('note-next').disabled = selected === initial.score.notes.length - 1
@@ -238,6 +272,8 @@ export function sheetMusic(
     if (!best) comparison.push('No feasible solution yet')
     else if (seen.size > 1 || grade !== best.grade) comparison.push('Best ' + percent(best.grade.comfort))
     if (grade?.sharedShortfallMs) comparison.push('Shared holds short by ' + grade.sharedShortfallMs + ' ms')
+    if (grade === current.grade && current.result.supportGap > 1 / HZ)
+      comparison.push('Longest legato gap ' + Math.round(current.result.supportGap * 1000) + ' ms')
     if (seen.size > 1) {
       if (automatic.grade.possible && automatic !== best && automatic.grade !== grade)
         comparison.push('Auto ' + percent(automatic.grade.comfort))
@@ -266,9 +302,10 @@ export function sheetMusic(
         (reference ? ' · Reference ' + digit(other) + (conflict ? ' · Conflict' : '') : '')
       el.title = description
       const normal = f?.finger && source?.staffHands[id] === f.side
-      const label = normal ? String(f.finger) : digit(f)
+      const label = normal ? digits(f) : digit(f)
       if (el.textContent !== label) el.textContent = label
       el.classList.toggle('compact', !!normal)
+      el.classList.toggle('substitution', !!f?.substitution)
       el.classList.toggle('hand-only', !!pins[id] && !pins[id].finger)
       el.dataset.fingering = digit(f)
       for (const side of sides) el.classList.toggle(side, f?.side === side)
@@ -333,12 +370,16 @@ export function sheetMusic(
     const hand = requiredHand(n, initial.settings)
     return hand && played[id]?.side !== hand ? automatic.choices[id] : played[id]
   }
-  function changed() {
+  function changed(adding = false) {
+    stopNeighbors()
     if (job) cancel()
     handOverride = undefined
     status = ''
     refreshBestFit()
-    if ((!Object.keys(pins).length || automatic.grade.possible) && compatible(automatic)) use(automatic)
+    const cached = history.get(pinKey())
+    if (adding && current.grade.possible && compatible(current)) use(current)
+    else if (cached && compatible(cached)) use(cached)
+    else if ((!Object.keys(pins).length || automatic.grade.possible) && compatible(automatic)) use(automatic)
     else {
       run({ kind: 'auto', fixed: pins })
       refreshLayout()
@@ -356,11 +397,12 @@ export function sheetMusic(
     const previous = pins[id]
     if (choice?.finger && handOnly(previous) === choice.side) choice = { ...choice, overrideStaff: true }
     if (digit(previous) !== digit(choice)) {
+      remember(current)
       edits.push({ id, previous })
       if (choice) pins[id] = choice
       else delete pins[id]
       draft[id] = choice ?? revert(id)
-      changed()
+      changed(!!choice)
     }
   }
   function pinHand(side: Side) {
@@ -376,7 +418,13 @@ export function sheetMusic(
       el.className = side
       el.textContent = digit(choice)
       buttons.set(el, choice)
-      el.onclick = () => setPin(choice)
+      el.onclick = event => {
+        const first = pins[initial.score.notes[selected].id]
+        if (!event.shiftKey || !first?.finger) setPin(choice)
+        else if (first.side !== side) notify('Use the same hand for a finger substitution.')
+        else if (first.finger === finger) notify('Choose a different finger for the substitution.')
+        else setPin({ ...first, substitution: finger })
+      }
       $('fingers').append(el)
     }
   $('note-prev').onclick = () => select(selected - 1)
@@ -385,15 +433,57 @@ export function sheetMusic(
     const id = initial.score.notes[selected].id
     setPin(pins[id] ? undefined : draft[id])
   }
+  function setPedal(sustain: Sustain) {
+    stopNeighbors()
+    const score = { ...initial.score, ...sustain }
+    const scored = grade === current.grade
+    const trials = new Set([automatic, current, best, bestFit, ...history.values()])
+    best = bestFit = undefined
+    for (const trial of trials) {
+      if (!trial) continue
+      trial.result = { ...trial.result, ...pedalPlayback(score, trial.result.strikes) }
+      trial.grade = assess(trial.result)
+      if (trial.grade.possible && (!best || compareGrades(trial.grade, best.grade) < 0)) best = trial
+      consider(trial)
+    }
+    initial = automatic.result
+    if (scored) grade = current.grade
+    refreshBestFit()
+    preview = undefined
+    status = ''
+    clock = musicalClock(score)
+    drawPedal?.()
+    apply(current.result)
+    update()
+  }
+  $('toggle-pedal').onclick = () => {
+    const { score } = initial
+    const n = score.notes[selected]
+    const { pedal } = pedalToggle(score, n, current.result.quality.pairs[selected])
+    if (!pedal) return
+    edits.push({ id: n.id, sustain: { pedal: score.pedal, pedalCut: score.pedalCut, pedalEdited: score.pedalEdited } })
+    const pedalCut = score.pedalCut && {
+      start: score.pedalCut.start && pedal[0]?.start === score.pedal?.[0]?.start,
+      end: score.pedalCut.end && pedal.at(-1)?.end === score.pedal?.at(-1)?.end,
+    }
+    setPedal({ pedal, pedalCut, pedalEdited: true })
+    panel.focus({ preventScroll: true })
+  }
   $('undo-finger').onclick = () => {
     const e = edits.pop()!
-    if (e.previous) pins[e.id] = e.previous
-    else delete pins[e.id]
-    draft[e.id] = e.previous ?? revert(e.id)
-    changed()
+    if ('sustain' in e) {
+      if (job) cancel()
+      setPedal(e.sustain)
+    } else {
+      if (e.previous) pins[e.id] = e.previous
+      else delete pins[e.id]
+      draft[e.id] = e.previous ?? revert(e.id)
+      changed()
+    }
     select(initial.score.notes.findIndex((n) => n.id === e.id))
   }
   function cancel() {
+    stopNeighbors()
     job?.terminate()
     job = undefined
     pending = undefined
@@ -402,10 +492,12 @@ export function sheetMusic(
   }
   function use(trial: Trial) {
     if (!compatible(trial)) return
+    stopNeighbors()
     const reload = preview || current !== trial
     preview = undefined
     handOverride = undefined
     current = trial
+    remember(trial)
     grade = trial.grade
     played = trial.choices
     draft = { ...played }
@@ -417,7 +509,7 @@ export function sheetMusic(
     if (job) cancel()
     status = ''
     pins = {}
-    edits.length = 0
+    for (let i = edits.length - 1; i >= 0; i--) if (!('sustain' in edits[i])) edits.splice(i, 1)
     refreshBestFit()
     use(automatic)
   }
@@ -427,7 +519,10 @@ export function sheetMusic(
   }
   $('save-xml').onclick = () => {
     try {
-      if (initial) save(markedXML(source ?? notationFor(initial.score, current.choices), draft, false, pins))
+      if (initial) {
+        const notation = source && !initial.score.pedalEdited ? source : notationFor(initial.score, current.choices)
+        save(markedXML(notation, draft, false, pins))
+      }
     } catch (e) {
       notify((e as Error).message)
     }
@@ -438,6 +533,7 @@ export function sheetMusic(
     update()
   }
   playback.onchange = () => {
+    stopNeighbors()
     const label = playback.value
     if (job) cancel()
     playback.blur()
@@ -449,14 +545,60 @@ export function sheetMusic(
     run({ kind: 'preview', label, reference: references.get(label)! })
   }
   $('cancel-preview').onclick = cancel
+  function takeWorker() {
+    stopNeighbors()
+    const worker = idleWorker ?? new Simulator()
+    idleWorker = undefined
+    return worker
+  }
+  function returnWorker(worker: Worker) {
+    worker.onmessage = worker.onerror = null
+    idleWorker = worker
+  }
+  function stopNeighbors() {
+    window.clearTimeout(neighborTimer)
+    background?.terminate()
+    background = undefined
+  }
+  function checkNeighbors(previous: PinMap) {
+    // Keep the foreground worker and its cached poses warm even if a
+    // subsequent edit interrupts a long-running suggestion.
+    neighborTimer = window.setTimeout(() => {
+      const worker = background = new Simulator()
+      const priorBest = bestFit
+      update()
+      worker.onerror = () => {
+        if (background === worker) cancel()
+      }
+      worker.onmessage = ({ data }) => {
+        if (background !== worker) return
+        if (data.kind === 'neighbor') {
+          const result: Result = data.result
+          if (!grade?.possible || (result.supportGap <= current.result.supportGap + 1 / HZ &&
+              result.legatoPenalty <= current.result.legatoPenalty && compareGrades(assess(result), grade) < 0))
+            compare(result)
+          return
+        }
+        background = undefined
+        worker.terminate()
+        if (!grade?.possible && bestFit) use(bestFit)
+        else if (bestFit && bestFit !== priorBest && bestFit !== current && compareGrades(bestFit.grade, current.grade) < 0)
+          status = 'Nearby fingering available · ' + (bestFit === best ? 'Use best' : 'Use best fit')
+        update()
+      }
+      worker.postMessage({ kind: 'neighbors', score: initial.score, settings: initial.settings,
+        pins, current: previous, excluded: [...excluded] })
+    }, 350)
+  }
   function run(request: Simulation) {
     if (job) cancel()
     const { score, settings } = initial
-    const worker = (job = new Simulator())
+    const previous = current.choices
+    const worker = (job = takeWorker())
     handOverride = undefined
     pending = request
     const before = excluded.size
-    status = request.kind === 'search' ? 'Comparing candidates…' :
+    status = request.kind === 'auto' ? 'Checking fingering…' : request.kind === 'search' ? 'Comparing candidates…' :
       request.kind === 'preview' ? 'Preparing preview…' : 'Solving fingering…'
     if ('fixed' in request) grade = undefined
     update()
@@ -472,12 +614,18 @@ export function sheetMusic(
         update()
         return
       }
-      cancel()
+      // Only a terminal reply returns a worker to the pool. Actual
+      // cancellation terminates busy work so stale replies cannot land.
+      returnWorker(worker)
+      job = undefined
+      pending = undefined
+      status = ''
       if (request.kind === 'preview') {
         const check = data.error ? undefined : assess(data.result)
         if (!check?.possible)
           notify('Preview unavailable · ' + (data.error || check?.reason || 'Impossible in model') + ' · Previous replay retained')
-        else playPreview(request.label, data.result)
+        else return playPreview(request.label, data.result)
+        update()
         return
       }
       if (data.error) {
@@ -507,13 +655,18 @@ export function sheetMusic(
         grade = trial.grade
         if (grade.possible) use(trial)
       }
-      if (request.kind === 'auto' && grade && !grade.possible)
-        notify((grade.reason || 'Impossible in model') + ' · Previous replay retained')
+      if (request.kind === 'auto') {
+        if (grade && !grade.possible)
+          notify((grade.reason || 'Impossible in model') + ' · Previous replay retained')
+        if (score.notes.some(n => !pins[n.id]?.finger)) checkNeighbors(previous)
+      }
       update()
     }
     if (request.kind === 'search') {
       worker.postMessage({ kind: 'search', score, settings, pins, excluded: [...excluded], beamWidth: 28 })
-    } else if (request.kind === 'edit' && automatic.result.search.reference) {
+    } else if (request.kind === 'auto') {
+      worker.postMessage({ kind: 'auto', score, settings, pins: request.fixed, current: previous })
+    } else if (request.kind === 'edit' && (request.solveFree || automatic.result.search.reference)) {
       worker.postMessage({ kind: 'solve', score, settings, pins: request.fixed })
     } else if (request.kind === 'preview' && request.label === 'MusicXML' && completeFingering(score)) {
       worker.postMessage({ kind: 'reference', score, settings })
@@ -524,7 +677,7 @@ export function sheetMusic(
       worker.postMessage({ kind: 'edits', score, settings, baseline: automatic.result.solution, pins: fixed })
     }
   }
-  $('solve-free').onclick = () => run({ kind: 'edit', fixed: pins })
+  $('solve-free').onclick = () => run({ kind: 'edit', fixed: pins, solveFree: true })
   $('score-fingers').onclick = () => {
     if (job && pending?.kind !== 'auto') {
       cancel()
@@ -558,7 +711,7 @@ export function sheetMusic(
       return true
     }
     if (key === 'enter' && target === panel) {
-      if (!job && !event.repeat) run({ kind: 'edit', fixed: pins })
+      if (!job && !event.repeat) run({ kind: 'edit', fixed: pins, solveFree: true })
       return true
     }
     if (key === 'escape' && handOverride) {
@@ -601,6 +754,7 @@ export function sheetMusic(
 
   async function render() {
     const token = ++renderId
+    drawPedal = undefined
     const { score } = initial
     const host = document.createElement('div')
     engraving.replaceChildren(host)
@@ -710,8 +864,12 @@ export function sheetMusic(
       page.style.width = Math.ceil(rect.width) + 'px'
       page.style.paddingTop = 5 - top + 'px'
       engraving.style.paddingBottom = bottom - rect.height + 5 + 'px'
-      syncPedal = pedalStaff(initial, source, svg, points, seek)
-      syncPedal?.(t)
+      const notation = source
+      drawPedal = () => {
+        syncPedal = pedalStaff(initial, notation, svg, points, seek)
+        syncPedal?.(t)
+      }
+      drawPedal()
       for (const [id, y] of positions) marks.get(id)!.style.top = y - top + 5 + 'px'
       paper.scrollTop = (page.offsetHeight - paper.clientHeight) / 2
       if (points.length < score.notes.length)
@@ -766,6 +924,11 @@ export function sheetMusic(
   return {
     show,
     addReference,
+    comparePrevious(label: string, result: Result) {
+      addReference(label, choicesOf(result), result.solution)
+      compareWith.value = label
+      update()
+    },
     reportReference,
     inspect(index: number) {
       if (!initial?.score.notes[index]) return
@@ -773,12 +936,15 @@ export function sheetMusic(
       select(index)
     },
     cancel,
+    takeWorker,
+    returnWorker,
     keydown,
     selection: () => selected,
     load(result: Result, keep?: PinMap, focus?: number) {
       if (current && !job) previews.set(preview?.result ?? current.result, snapshot())
       const saved = previews.get(result)
       cancel()
+      history.clear()
       initial = saved?.automatic.result ?? result
       clock = musicalClock(initial.score)
       playing.clear()
@@ -787,6 +953,7 @@ export function sheetMusic(
       labels.replaceChildren()
       engraving.replaceChildren()
       syncPedal = undefined
+      drawPedal = undefined
       $('pedal-staff').hidden = true
       $('pedal-staff').replaceChildren()
       renderId++

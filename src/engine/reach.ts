@@ -25,18 +25,25 @@ export function baseJoint(w: Wrist, side: Side, f: number, scale: number): Point
 }
 // Tabulate the monotone reach of the three links for a coupled distal
 // joint. Inverting it leaves yaw and a single rotation of the whole chain.
-const tables = anatomy.map((d, i) => {
+function tabulate(links: number[], i: number) {
   const coupling = i === 0 ? .8 : .62
   const maxBend = i === 0 ? 72 : 105
   const table = Array.from({ length: maxBend * 4 + 1 }, (_, step) => {
     const b = step * rad / 4
     const c = b * (1 + coupling)
-    const forward = d[3] + d[4] * Math.cos(b) + d[5] * Math.cos(c)
-    const drop = d[4] * Math.sin(b) + d[5] * Math.sin(c)
+    const forward = links[0] + links[1] * Math.cos(b) + links[2] * Math.cos(c)
+    const drop = links[1] * Math.sin(b) + links[2] * Math.sin(c)
     return { reach: Math.hypot(forward, drop), angle: Math.atan2(drop, forward) }
   })
-  return { table, coupling }
-})
+  return { table, coupling, links }
+}
+const tables = anatomy.map((d, i) => tabulate(d.slice(3, 6), i))
+const profiles = new WeakMap<number[][], typeof tables>()
+function reachTables(lengths: number[][]) {
+  let profile = profiles.get(lengths)
+  if (!profile) profiles.set(lengths, profile = lengths.map(tabulate))
+  return profile
+}
 
 export interface Chain {
   points: Point[]
@@ -47,10 +54,10 @@ export interface Chain {
   error: number
 }
 
-export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale: number): Chain {
+export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale: number, lengths?: number[][]): Chain {
   const base = baseJoint(w, side, f, scale)
   const d = anatomy[f - 1]
-  const { table, coupling } = tables[f - 1]
+  const { table, coupling, links } = (lengths ? reachTables(lengths) : tables)[f - 1]
   const dx = (target.x - base.x) * sign(side)
   const dz = base.z - target.z
   const yaw = clamp(Math.atan2(dx, dz), d[8] * rad, d[9] * rad)
@@ -71,7 +78,7 @@ export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale
   const points = [base]
   for (const [i, angle] of [flex, flex + bend, flex + bend + distal].entries()) {
     const start = points[i]
-    const len = d[3 + i] * scale
+    const len = links[i] * scale
     const run = len * Math.cos(angle)
     points.push({ x: start.x + sign(side) * run * Math.sin(yaw),
       y: start.y - len * Math.sin(angle), z: start.z - run * Math.cos(yaw) })
@@ -82,14 +89,15 @@ export function solveDigit(w: Wrist, side: Side, f: number, target: Point, scale
 
 // Place the pad on the playable length of the key. Wide intervals favor
 // the near edge to leave extra room for abduction.
-export function pressTarget(w: Wrist, side: Side, f: number, k: Key, scale: number): Point {
+export function pressTarget(w: Wrist, side: Side, f: number, k: Key, scale: number, lengths?: number[][]): Point {
   const root = baseJoint(w, side, f, scale)
   const radius = padRadius(f, scale)
   const deviation = k.x - w.x - neutralX(side, f, scale)
   const margin = k.black ? 1.5 : 5
   const x = k.x - clamp(deviation * .25, -margin, margin)
   const lateral = x - root.x
-  const ideal = [86, 72, 79, 74, 59][f - 1] * scale
+  const ratio = lengths ? reachTables(lengths)[f - 1].table[0].reach / tables[f - 1].table[0].reach : 1
+  const ideal = [86, 72, 79, 74, 59][f - 1] * scale * ratio
   const drop = root.y - k.top - radius + k.dip
   const run = Math.sqrt(Math.max((24 * scale) ** 2, ideal * ideal - lateral * lateral - drop * drop))
   const yawLimit = anatomy[f - 1][lateral * sign(side) < 0 ? 8 : 9]

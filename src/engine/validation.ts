@@ -7,7 +7,8 @@ import { STRIDE, valueAt, type Measures } from './stress.ts'
 // Validate the final replay independently of the optimizer's stopping rules.
 // A failed solution remains inspectable and keeps all real keyboard strikes.
 export function validate(data: Measures, motions: HandMotion[], attacksMatched: boolean, armReachable = true,
-  contact = { unintended: 0, unsupported: 0, shallow: 0, nail: 0, thumbNail: 0, crossingNail: 0 }) {
+  contact = { unintended: 0, unsupported: 0, shallow: 0, nail: 0, thumbNail: 0, crossingNail: 0 },
+  changesPassed = true) {
   const peak = () => ({ value: 0, part: 0, frame: 0 })
   const peaks = { digit: peak(), palm: peak(), wrist: peak() }
   let collisionFrames = 0,
@@ -39,8 +40,9 @@ export function validate(data: Measures, motions: HandMotion[], attacksMatched: 
     }
   }
   for (let f = 0; f < data.collision.length / STRIDE; f++) {
-    let collision = false,
+    let collision = data.armCollision[f] > 0,
       fast = false
+    maxCollision = Math.max(maxCollision, data.armCollision[f] / 100)
     for (let i = 0; i < STRIDE; i++) {
       const mm = valueAt(data, 'collision', f, i)
       if (mm > 0) collision = true
@@ -65,10 +67,11 @@ export function validate(data: Measures, motions: HandMotion[], attacksMatched: 
     motionPassed,
     armReachable,
     attacksMatched,
+    changesPassed,
     contact,
     // Keep motion and attack feasibility distinct from surface quality.
     // The report shows both, including for the best available fallback.
-    passed: motionPassed && attacksMatched,
+    passed: motionPassed && attacksMatched && changesPassed,
     collisionFree: !collisionFrames,
     accelerationBounded: !accelerationFrames && !angularViolations,
     angular,
