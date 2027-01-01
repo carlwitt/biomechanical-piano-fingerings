@@ -227,17 +227,32 @@ export function refine(motions: HandMotion[], frames: number, cache?: PhysicalCa
   }
   const touched = new Set<Capsule>()
   let correct=false,now=0
-  function clear(body: Capsule, _key: Key, u: number, mm: number) {
+  function clear(body: Capsule, key: Key, u: number, mm: number) {
     if (touched.has(body)) return
     if(correct){
       const f=Math.floor((body.id%PARTS)/3)
       if(f<5){
         const g=closest(owner(body).motion.tracks[f],now)
-        if(g && now>g.contact-.003 && now<g.lift+.003 && g.key!==_key)return
+        if(g && now>g.contact-.003 && now<g.lift+.003 && g.key!==key)return
       }
     }
     touched.add(body)
-    owner(body).raise(body, u, mm + 0.22)
+    const path = owner(body)
+    const finger = Math.floor((body.id % PARTS) / 3)
+    const support = path.motion.lateralClearance && finger < 5
+      ? closest(path.motion.tracks[finger], now)
+      : undefined
+    if (support && now >= support.contact - .010 && now <= support.lift && support.key !== key) {
+      // Clear the neighboring key towards the intended key so the finger
+      // can keep bearing weight while the wrist and the other digits move.
+      const towardsKey = Math.sign(support.key.x - key.x)
+      path.force.fill(0)
+      path.direction(body, u, .5 * towardsKey, 1, 0, false)
+      path.freeDirections()
+      path.apply((mm + .22) / (.015 + path.norm()))
+    } else {
+      path.raise(body, u, mm + .22)
+    }
     dirty = true
   }
   function project(i: number, first: boolean) {

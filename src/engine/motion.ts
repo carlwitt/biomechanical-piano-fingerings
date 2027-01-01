@@ -25,6 +25,7 @@ export const HZ = 360
 export const RATE = 60
 export const PRE = 15
 export interface HandMotion {
+  lateralClearance?: boolean
   side: Side
   scale: number
   manoLengths?: number[][]

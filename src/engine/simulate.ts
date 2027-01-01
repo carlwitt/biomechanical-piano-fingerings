@@ -4,12 +4,12 @@ import { naturalScaleContacts, scaleRun, scalePenalty } from './scale.ts'
 import { handoffs } from './transfer.ts'
 import { bodyAt, upperBody } from './upper-body.ts'
 import { StressRecorder } from './stress.ts'
-import { attackLead, Keyboard, OFF, ON, strokeTime } from './keyboard.ts'
-import { keyBodiesOf } from './collisions.ts'
+import { attackLead, Keyboard, OFF, ON, SHARP_FLAT_FRONT, strokeTime } from './keyboard.ts'
+import { keyBodiesOf, PARTS, PALM } from './collisions.ts'
 import { gapTargets, motionFor, poseAt, padsOf, restoreHolds, separateRepeatedKey, substituteFingers, HZ, type HandMotion } from './motion.ts'
 import { alternativePlans, FingeringError, fingeringSignature, plan, referencePlan, type Plan } from './planner.ts'
 import { optimize, type ProjectionCache } from './trajectory.ts'
-import { clamp, completeFingering, defaults, sides, solveLimits } from './types.ts'
+import { clamp, completeFingering, defaults, fitsPin, sides, solveLimits } from './types.ts'
 import type { Source, Strike, Score, Settings, Pedals, PedalSpan, Note, PinMap } from './types.ts'
 import { assess, compareGrades } from './assessment.ts'
 import { clipPedals, pedalAt, pedalTiming, scoreEnd } from './pedal.ts'
@@ -156,7 +156,7 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
   progress?.({ stage: 'initial' })
   let best = replay(score, settings, seed, context)
   let grade = assess(best)
-  if (score.notes.every(n => pins?.[n.id]?.finger)) return improveClearance(condition(best, context), context, pins)
+  if (score.notes.every(n => pins?.[n.id]?.finger)) return improveClearance(retryPinnedReference(condition(best, context), pins, context), context, pins)
 
   progress?.({ stage: 'alternatives' })
   const seen = new Set([fingeringSignature(seed)])
@@ -247,7 +247,35 @@ export function solve(score: Score, settings: Settings, pins?: PinMap, options: 
   }
   best = condition(best, context)
   best.search.fingerings = seen.size
+  let recovered = retryPinnedReference(best, pins, context)
+  if (recovered === best && end <= 12 && !assess(best).possible &&
+      best.solution.assignments.length === score.notes.length) {
+    // MIDI has no reference digits. Refit the chosen fingers to the
+    // source holds before offering the same recovery as a marked score.
+    const written = new Map(score.notes.map(n => [n.id, n]))
+    const proposal = { ...best.solution, assignments: best.solution.assignments.map(n =>
+      ({ ...n, end: written.get(n.id)!.end })) }
+    recovered = recoverThumbReach(best, proposal, () => prepareReference(score, settings, proposal), end, context)
+    if (recovered !== best) recovered.search.fingerings = best.search.fingerings
+  }
+  if (recovered !== best) return recovered
   return improveClearance(best, context, pins, seen)
+}
+
+// A constrained beam can discard the written wrist path or shorten holds
+// before replay. If its result fails, retry compatible complete markings.
+function retryPinnedReference(original: Result, pins: PinMap | undefined, context: Evaluation) {
+  const { score, settings } = original
+  if (!pins || scoreEnd(score) > 12 || assess(original).possible) return original
+  const fingers = completeFingering(score)
+  if (!fingers || !Object.keys(pins).length || score.notes.some(n =>
+    (pins[n.id] && !fitsPin(fingers[n.id], pins[n.id])) ||
+    (settings.mode !== 'both' && fingers[n.id].side !== settings.mode))) return original
+  const result = replayReference(score, settings, context)
+  if (!assess(result).possible) return original
+  result.search.fingerings = original.search.fingerings + Number(
+    fingeringSignature(result.solution) !== fingeringSignature(original.solution))
+  return result
 }
 
 export function choosePlan(score: Score, settings: Settings, pins?: PinMap) {
@@ -266,8 +294,17 @@ export function simulate(score: Score, settings: Settings = defaults, proposal?:
   return proposal ? condition(replay(score, settings, proposal, context), context) : solve(score, settings, undefined, context)
 }
 
-// A complete score only needs one physical replay. Do not search other
-// assignments, shorten notes in the planner, or rank alternative takes.
+function prepareReference(score: Score, settings: Settings, solution: Plan) {
+  const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal, settings.manoLengths) ?? [])
+  if (motions.length === 1 && scaleRun(score.notes, settings)?.naturals)
+    naturalScaleContacts(motions[0], solution.assignments)
+  separateRepeatedKey(motions, true)
+  const restored = restoreHolds(motions, score.notes)
+  coordinate(motions)
+  return { motions, restored }
+}
+
+// Replay the supplied fingers and try the full written holds first.
 export function replayReference(score: Score, settings: Settings, context: Evaluation = {}) {
   const end = checkSize(score)
   const fingers = completeFingering(score)
@@ -275,15 +312,144 @@ export function replayReference(score: Score, settings: Settings, context: Evalu
   if (settings.mode !== 'both' && score.notes.some(n => fingers[n.id].side !== settings.mode))
     settings = { ...settings, mode: 'both' }
   const solution = referencePlan(score.notes, settings, fingers)
-  const motions = sides.flatMap(side => motionFor(solution, side, settings.scale, score.pedal, settings.manoLengths) ?? [])
-  if (motions.length === 1 && scaleRun(score.notes, settings)?.naturals)
-    naturalScaleContacts(motions[0], solution.assignments)
-  separateRepeatedKey(motions, true)
-  const restored = restoreHolds(motions, score.notes)
-  coordinate(motions)
-  const result = run(score, settings, solution, motions, end, restored, context)
+  const prepare = () => prepareReference(score, settings, solution)
+  const initial = prepare()
+  let result = run(score, settings, solution, initial.motions, end, initial.restored, context)
+  // In a short reference passage, try clearing a neighboring key sideways
+  // if the supporting hand collided with itself during an overlapping hold.
+  const sidesWithCollisions = end <= 12 ? sides.filter(side => {
+    const offset = side === 'right' ? PARTS : 0
+    const inHand = (part: number) => part >= offset && part < offset + PALM
+    const assigned = solution.assignments.filter(note => note.side === side)
+    return result.measures.overlaps.some(o => {
+      if (!inHand(o.a) || !inHand(o.b)) return false
+      const time = o.peak / HZ
+      let held = false
+      for (const note of assigned) {
+        if (note.start > time) break
+        if (note.end <= time) continue
+        if (held) return true
+        held = true
+      }
+      return false
+    })
+  }) : []
+  if (sidesWithCollisions.length) {
+    const alternate = prepare()
+    for (const motion of alternate.motions) motion.lateralClearance = sidesWithCollisions.includes(motion.side)
+    const trial = run(score, settings, solution, alternate.motions, end, alternate.restored,
+      during(context, 'Fitting clearance around held keys'))
+    if (betterReferenceSupport(trial, result)) result = trial
+  }
+  if (end <= 12 && !assess(result).possible) result = recoverThumbReach(result, solution, prepare, end, context)
   result.search.reference = true
   return result
+}
+
+// A little finger holding the bass can pull the index off its key or
+// re-strike the bass as the thumb reaches out. Fit all affected reaches
+// together so a second failure cannot disqualify a repaired first one.
+function recoverThumbReach(original: Result, solution: Plan, prepare: () => { motions: HandMotion[]; restored: boolean },
+  end: number, context: Evaluation) {
+  const { score, settings } = original
+  const failed = new Set(assess(original).failed)
+  const reaches = []
+  for (const { side, tracks } of original.motions) for (const bass of tracks[4]) {
+    if (bass.note.substitution || score.unisons?.[bass.note.id]) continue
+    const index = tracks[1].find(g => Math.abs(g.note.start - bass.note.start) <= .012)
+    if (!index || index.note.substitution || index.key.black !== bass.key.black) continue
+    const thumb = tracks[0].find(g => g.note.start > bass.note.start + .012)
+    if (!thumb || thumb.note.start >= bass.note.end || thumb.note.substitution ||
+        Math.abs(thumb.note.start - index.note.end) > 1 / HZ ||
+        Math.abs(thumb.key.x - bass.key.x) < 160 * settings.scale) continue
+    const restruck = original.quality.extra.some(hit => hit.side === side && hit.pitch === bass.note.pitch &&
+      hit.start > bass.note.start && hit.start < bass.note.end)
+    if (bass.key.black) {
+      if (Math.abs(index.key.x - bass.key.x) < 105 * settings.scale ||
+          Math.abs(thumb.key.x - bass.key.x) < 170 * settings.scale) continue
+    } else if (!restruck || thumb.key.black) continue
+    if (!restruck && ![bass, index, thumb].some(g => failed.has(g.note.id))) continue
+    reaches.push({ side, bass, index, thumb })
+  }
+  if (!reaches.length) return original
+
+  let best = original
+  // Try a shallower and a deeper placement, measured in mm from the
+  // flat front of a sharp or from the lip of a natural.
+  const placements = [{ sharp: 28, natural: 10 }, { sharp: 38, natural: 14 }]
+  for (const placement of placements) for (const lead of [.015, .027, .04]) {
+    const { motions, restored } = prepare()
+    let adjusted = false
+    for (const { side, bass, index, thumb } of reaches) {
+      const motion = motions.find(m => m.side === side)!
+      const low = motion.tracks[4].find(g => g.note.id === bass.note.id)!
+      const support = motion.tracks[1].find(g => g.note.id === index.note.id)!
+      const next = motion.tracks[0].find(g => g.note.id === thumb.note.id)!
+      const lift = next.note.start - lead
+      if (lift >= low.lift || lift < low.note.start + .09) continue
+      if (bass.key.black) {
+        low.contactZ = SHARP_FLAT_FRONT - 3
+        support.contactZ = SHARP_FLAT_FRONT - placement.sharp
+      } else {
+        // Keep the outside fingers near the front of the white keys.
+        // Leave the index deeper so it can carry the hand through the roll.
+        motion.lateralClearance = true
+        low.contactZ = next.contactZ = -placement.natural
+        support.contactZ = -40
+      }
+      low.lift = lift
+      next.contact -= .008
+      adjusted = true
+    }
+    if (!adjusted) continue
+    const candidate = run(score, settings, solution, motions, end, restored,
+      during(context, 'Fitting the thumb reach around a held dyad'))
+    const grade = assess(candidate)
+    if (!grade.possible || candidate.viability.contact.unintended ||
+        grade.sharedShortfallMs > original.quality.sharedShortfallMs ||
+        candidate.legatoPenalty > original.legatoPenalty + .01) continue
+    const strike = (id: number) => candidate.quality.pairs[score.notes.findIndex(n => n.id === id)]!
+    if (reaches.some(({ index, thumb }) => {
+      const from = strike(index.note.id), to = strike(thumb.note.id)
+      return to.start - from.end > 1 / HZ || !sharesSupport(motions, from, to)
+    })) continue
+    if (compareGrades(grade, assess(best)) < 0) best = candidate
+  }
+  return best
+}
+
+// A returning key can still sound after the finger has lifted. Require
+// simultaneous displacement by the intended digits, independent of pedal.
+function sharesSupport(motions: HandMotion[], from: Strike, to: Strike) {
+  const board = new Keyboard()
+  const a = from.pitch - 21, b = to.pitch - 21
+  for (let frame = Math.floor((to.start - .03) * HZ); frame <= Math.ceil(to.start * HZ); frame++) {
+    const time = frame / HZ
+    const poses = motions.map(m => poseAt(m, time))
+    board.step(poses.flatMap(padsOf), time, 1 / HZ, poses.flatMap(keyBodiesOf))
+    const index = board.owners[a], thumb = board.owners[b]
+    if (board.requests[a] > 0 && board.requests[b] > 0 &&
+        index?.side === from.side && index.finger === from.finger &&
+        thumb?.side === to.side && thumb.finger === to.finger) return true
+  }
+  return false
+}
+
+// Compare key releases as well as strikes. A fallback is useful only if it
+// preserves the successfully played fingers and improves physical support.
+function betterReferenceSupport(trial: Result, initial: Result) {
+  const prior = assess(initial), after = assess(trial)
+  if (!trial.viability.motionPassed || trial.quality.extra.length > initial.quality.extra.length ||
+    after.failed.some(id => !prior.failed.includes(id)) ||
+    after.sharedShortfallMs > prior.sharedShortfallMs || trial.legatoPenalty > initial.legatoPenalty ||
+    trial.viability.contact.unintended > initial.viability.contact.unintended) return false
+  let improvement = 0
+  for (const [i, source] of initial.score.notes.entries()) {
+    const before = initial.quality.pairs[i], now = trial.quality.pairs[i]
+    if (!before || !now) continue
+    improvement += Math.max(0, source.end - before.end) - Math.max(0, source.end - now.end)
+  }
+  return improvement >= -1 / HZ && (after.possible || trial.quality.fidelityError < initial.quality.fidelityError)
 }
 
 function replay(score: Score, settings: Settings, solution: Plan, context: Evaluation): Result {
