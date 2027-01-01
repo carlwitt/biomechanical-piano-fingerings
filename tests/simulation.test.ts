@@ -54,8 +54,8 @@ test('only actual pad motion triggers sound, with sensed pitch, threshold, veloc
   press(64, 300, .045, 1)
   assert.equal(board.strikes.length, 2)
   assert.deepEqual(board.strikes.map(n => [n.pitch, n.velocity, n.finger]), [[61, 100, 2], [64, 50, 2]])
-  // Let-off at .167 s followed by 1.5 mm of free flight at about 2 m/s.
-  assert.ok(Math.abs(board.strikes[0].start - .16775) < .00001)
+  // Let-off at .167 s followed by about 0.62 ms of flight at 2 m/s.
+  assert.ok(Math.abs(board.strikes[0].start - .167616) < .00001)
   assert.ok(Math.abs(board.strikes[0].end - .264) < .0001)
   assert.ok(board.depths.every(d => d === 0))
 })

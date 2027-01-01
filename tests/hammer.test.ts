@@ -78,3 +78,12 @@ test('hold drift starts at impact and keeps the original launch coordinates', ()
   assert.equal(contact.z, -20)
   assert.equal(contact.driftMm, 2)
 })
+
+test('pressed-touch flight matches the experimental Steinway fit within 0.01 ms', async () => {
+  const { escapeHammer } = await import('../src/engine/hammer.ts')
+  for (const [speed, ms] of [[.5, 4.31], [1, 1.63], [2, .616], [4, .233]]) {
+    const hit = escapeHammer(0, speed / .05)
+    assert.ok(hit.start && Math.abs(1000 * hit.start - ms) < .01)
+  }
+  assert.equal(escapeHammer(0, .1 / .05).start, undefined)
+})
