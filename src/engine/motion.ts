@@ -1,6 +1,6 @@
 import { DOF, lengths, neutral, Rig, padRadius, limits, rad } from './hand.ts'
 import type { Chain, NativeLink } from './hand.ts'
-import { betweenSharps, keyFor, OFF, ON, SHARP_FLAT_FRONT, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
+import { attackLead, betweenSharps, keyFor, OFF, SHARP_FLAT_FRONT, SHARP_FRONT, WIDTH, strokeTime, travelAt } from './keyboard.ts'
 import { clearanceTime, MIN_HOLD } from './transfer.ts'
 import type { Pad, Key, ContactRegion } from './keyboard.ts'
 import { clamp, mix, smooth, sign } from './types.ts'
@@ -63,7 +63,7 @@ export function motionFor(
     const n = plan.assignments[i]
     const next = nextTouches.get(n.pitch)
     if (next != null) maxLifts.set(n.id, next - 0.008)
-    nextTouches.set(n.pitch, n.start - ON * strokeTime(n.velocity))
+    nextTouches.set(n.pitch, n.start - attackLead(strokeTime(n.velocity)))
   }
   const tracks: Gesture[][] = Array.from({ length: 5 }, () => [])
   // During a thumb crossing, choose both targets together. Keep the
@@ -72,7 +72,7 @@ export function motionFor(
   let previous: Fingering | undefined
   for (const n of plan.assignments) {
     if (n.finger !== 1) continue
-    if (previous && previous.side !== n.side && previous.end >= n.start - ON * strokeTime(n.velocity)) {
+    if (previous && previous.side !== n.side && previous.end >= n.start - attackLead(strokeTime(n.velocity))) {
       const other = keyFor(previous.pitch)!, key = keyFor(n.pitch)!
       const crossing = (other.x - key.x) * sign(n.side)
       if (!key.black && !other.black && crossing > 0 && crossing <= WIDTH) {
@@ -86,7 +86,7 @@ export function motionFor(
     if (n.side !== side) continue
     const key = keyFor(n.pitch)!,
       stroke = strokeTime(n.velocity),
-      contact = n.start - ON * stroke
+      contact = n.start - attackLead(stroke)
     const track = tracks[n.finger - 1],
       prev = track.at(-1)
     if (prev) prev.lift = Math.min(prev.lift, contact - clearanceTime(prev.note, n))

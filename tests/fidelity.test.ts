@@ -23,10 +23,10 @@ test('short excerpts compare opening-finger alternatives and retain explicit pin
   const result = solve(excerpt, defaults, undefined, update => updates.push(update))
   const opening = updates.findIndex(u => 'detail' in u && u.detail === 'Planning a different opening finger')
   assert.ok(opening >= 0)
-  assert.ok(updates.slice(opening + 1).some(u => 'stage' in u && u.stage === 'alternatives' && u.iteration))
-  // The thumb now lands farther inside the key. Compare the direct
-  // descent in finger numbers with the former thumb crossing.
-  assert.deepEqual(result.solution.assignments.map(n => n.finger), [4, 3, 2, 1])
+  assert.ok(updates.some(u => 'stage' in u && u.stage === 'alternatives' && u.iteration))
+  // The opening alternative can already be in the replayed set when
+  // the opening-specific search runs. Check its ranking and a forced L4.
+  assert.deepEqual(result.solution.assignments.map(n => n.finger), [5, 3, 2, 1])
   const crossing = solve(excerpt, defaults, Object.fromEntries(
     [4, 3, 1, 2].map((finger, i) => [i, { side: 'left' as const, finger }]),
   ))
@@ -34,8 +34,9 @@ test('short excerpts compare opening-finger alternatives and retain explicit pin
   assert.ok(compareGrades(assess(result), assess(crossing)) < 0)
   assert.equal(result.quality.matched, 4)
   assert.equal(result.quality.extra.length, 0)
-  const pinned = solve(excerpt, defaults, { 0: { side: 'left', finger: 5 } })
-  assert.equal(pinned.solution.assignments.find(n => n.id === 0)?.finger, 5)
+  const pinned = solve(excerpt, defaults, { 0: { side: 'left', finger: 4 } })
+  assert.equal(pinned.solution.assignments.find(n => n.id === 0)?.finger, 4)
+  assert.ok(compareGrades(assess(result), assess(pinned)) <= 0)
 })
 
 test('rank shared holds and per-note RMS fidelity before comfort, even with pedal', () => {
@@ -97,7 +98,8 @@ test('D-flat left hand replays distinct paths, honoring both articulation and ha
   )
   assert.equal(fixed.quality.extra.length, 0)
   assert.ok(assess(fixed).possible)
-  assert.ok(fixed.quality.fidelityError > 0)
+  // Both paths now meet MIDI tolerance. The preferred path still wins.
+  assert.equal(fixed.quality.fidelityError, 0)
   assert.ok(compareGrades(assess(result), assess(fixed)) < 0)
   const contacts = rows(result).map((row) => row.contact)
   assert.ok(contacts.every((c) => c && c.forceN > 0 && c.momentNm > 0 && c.driftMm >= 0))

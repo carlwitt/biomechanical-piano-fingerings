@@ -4,7 +4,7 @@ import { naturalScaleContacts, scaleRun, scalePenalty } from './scale.ts'
 import { handoffs } from './transfer.ts'
 import { bodyAt, upperBody } from './upper-body.ts'
 import { StressRecorder } from './stress.ts'
-import { Keyboard, OFF, ON, strokeTime } from './keyboard.ts'
+import { attackLead, Keyboard, OFF, ON, strokeTime } from './keyboard.ts'
 import { keyBodiesOf } from './collisions.ts'
 import { gapTargets, motionFor, poseAt, padsOf, restoreHolds, separateRepeatedKey, substituteFingers, HZ, type HandMotion } from './motion.ts'
 import { alternativePlans, FingeringError, fingeringSignature, plan, referencePlan, type Plan } from './planner.ts'
@@ -329,7 +329,7 @@ function replayPlacement(score: Score, settings: Settings, solution: Plan, conte
         const error = errors.get(g.note.id)
         if (!error) continue
         const stroke = strokeTime(clamp(g.note.velocity + clamp(error, -12, 12), 1, 127))
-        g.contact += ON * (g.stroke - stroke)
+        g.contact += attackLead(g.stroke) - attackLead(stroke)
         g.stroke = stroke
       }
       const corrected = run(score, settings, solution, adjusted, end, restored, during(context, 'Refining attack velocities'))

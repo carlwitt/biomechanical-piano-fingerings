@@ -1,3 +1,4 @@
+import { escapeHammer } from './hammer.ts'
 import { clamp } from './types.ts'
 import type { Point, Strike, Side } from './types.ts'
 
@@ -16,7 +17,11 @@ export const FRONT_MARGIN = 6
 const SHARP_TOP = 12
 export const PIVOT = -245
 export const ON = .68
+// OFF closes the damper with the pedal up. The repetition action can
+// rearm earlier in the return, while the damper is still lifted.
 export const OFF = .30
+export const ACTION_RESET = .40
+const STROKE_SENSOR = .15
 // Estimate static load from pad compression before the action gives way.
 // Use the same front resistance as the strike model, adjusted for leverage.
 export const resistanceN = .5
@@ -24,6 +29,8 @@ const stiffnessNPerMm = 1
 export const restingCompression = (key: Key, z: number) =>
   resistanceN * (key.front - PIVOT) / ((z - PIVOT) * stiffnessNPerMm)
 
+// Plan contact early enough for free flight. Replay still uses measured motion.
+export const attackLead = (stroke: number) => ON * stroke + (escapeHammer(0, 1 / stroke).start ?? 0)
 export const RELEASE = .020
 export const strokeTime = (velocity: number) => .065 - .0004 * velocity
 
@@ -209,14 +216,17 @@ export class Keyboard {
   owners: (Pad | undefined)[] = new Array(88)
   strikes: Strike[] = []
   // Location and interpolated stroke duration of the winning contact at ON.
-  contacts = new Map<Strike, { x: number; z: number; stroke: number; driftMm: number; frontMarginMm: number }>()
+  contacts = new Map<Strike, { x: number; z: number; stroke: number; holdX?: number; holdZ?: number; driftMm: number; frontMarginMm: number }>()
   readonly requests = new Float32Array(88)
   // Retain subthreshold compression only for interpolating the next sensor
   // crossing. Otherwise the first moving sample exaggerates the stroke speed.
   private compression = new Float32Array(88)
   private previousCompression = new Float32Array(88)
   private active: (Strike | undefined)[] = new Array(88)
-  private touches = new Float64Array(88)
+  private touches = new Float64Array(88).fill(NaN)
+  private repetitionTouches = new Float64Array(88).fill(NaN)
+  private ready = new Float64Array(88).fill(-Infinity)
+  private fired = new Uint8Array(88)
   private pads: (Pad | undefined)[] = new Array(88)
 
   private request(key: Key, z: number, overlap: number) {
@@ -274,25 +284,56 @@ export class Keyboard {
       const crossing = (threshold: number) => time - dt * (next - threshold) / (next - (from < threshold ? from : old))
       if (this.requests[i] > 0) this.owners[i] = this.pads[i]
       if (!next) this.owners[i] = undefined
-      if (old < .15 && next >= .15) this.touches[i] = crossing(.15)
-      if (!this.active[i] && old < ON && next >= ON) {
+      if (next <= ACTION_RESET && time >= this.ready[i]) {
+        this.fired[i] = 0
+        this.repetitionTouches[i] = NaN
+        if (old > ACTION_RESET) this.touches[i] = NaN
+      }
+      if (old < STROKE_SENSOR && next >= STROKE_SENSOR) {
+        this.touches[i] = crossing(STROKE_SENSOR)
+      }
+      if (old <= ACTION_RESET && next > ACTION_RESET) {
+        this.repetitionTouches[i] = crossing(ACTION_RESET)
+      }
+      if (!this.fired[i] && old < ON && next >= ON) {
         const { side, finger } = this.owners[i]!
-        const onset = crossing(ON)
-        const stroke = (onset - this.touches[i]) / (ON - .15)
-        const velocity = clamp(Math.round((.065 - stroke) / .0004), 1, 127)
-        const start = Math.max(0, onset)
-        const hit = { pitch: i + 21, start, end: start, side, finger, velocity }
-        const { x, z } = this.owners[i]!.point
-        this.contacts.set(hit, { x, z, stroke, driftMm: 0, frontMarginMm: keys[i].front - z })
-        this.strikes.push(hit)
-        this.active[i] = hit
+        const letOff = crossing(ON)
+        // Estimate launch speed over the final part of the drive. Blend
+        // toward the final sample for pronounced braking or acceleration.
+        // Ignore small deviations from sampling the curved end of a stroke.
+        const stroke = (letOff - this.touches[i]) / (ON - STROKE_SENSOR)
+        const driveSpeed = (ON - ACTION_RESET) / (letOff - this.repetitionTouches[i])
+        const finalSpeed = (next - old) / dt
+        const weight = clamp((Math.abs(finalSpeed / driveSpeed - 1) - .2) / .3, 0, 1)
+        const speed = driveSpeed + weight * (finalSpeed - driveSpeed)
+        const flight = escapeHammer(letOff, speed)
+        this.ready[i] = flight.ready
+        this.fired[i] = 1
+        this.touches[i] = NaN
+        if (flight.start !== undefined) {
+          const start = Math.max(0, flight.start)
+          const hit = { pitch: i + 21, start, end: start, side, finger, velocity: flight.velocity }
+          const { x, z } = this.owners[i]!.point
+          this.contacts.set(hit, { x, z, stroke: Number.isFinite(stroke) ? stroke : 1 / speed,
+            driftMm: 0, frontMarginMm: keys[i].front - z })
+          const previousHit = this.active[i]
+          if (previousHit) previousHit.end = start
+          this.strikes.push(hit)
+          this.active[i] = hit
+        }
       }
       const hit = this.active[i]
       if (hit && this.requests[i] >= ON) {
         const owner = this.owners[i]!
         if (owner.side === hit.side && owner.finger === hit.finger) {
           const c = this.contacts.get(hit)!
-          c.driftMm = Math.max(c.driftMm, Math.hypot(owner.point.x - c.x, owner.point.z - c.z))
+          // Hold drift starts at the first supported sample at or after
+          // impact. Retain the launch location separately for force estimates.
+          if (time >= hit.start) {
+            c.holdX ??= owner.point.x
+            c.holdZ ??= owner.point.z
+            c.driftMm = Math.max(c.driftMm, Math.hypot(owner.point.x - c.holdX, owner.point.z - c.holdZ))
+          }
           c.frontMarginMm = Math.min(c.frontMarginMm, keys[i].front - owner.point.z)
         }
       }

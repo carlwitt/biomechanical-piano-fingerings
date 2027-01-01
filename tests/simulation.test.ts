@@ -54,7 +54,8 @@ test('only actual pad motion triggers sound, with sensed pitch, threshold, veloc
   press(64, 300, .045, 1)
   assert.equal(board.strikes.length, 2)
   assert.deepEqual(board.strikes.map(n => [n.pitch, n.velocity, n.finger]), [[61, 100, 2], [64, 50, 2]])
-  assert.ok(Math.abs(board.strikes[0].start - .167) < .0001)
+  // Let-off at .167 s followed by 1.5 mm of free flight at about 2 m/s.
+  assert.ok(Math.abs(board.strikes[0].start - .16775) < .00001)
   assert.ok(Math.abs(board.strikes[0].end - .264) < .0001)
   assert.ok(board.depths.every(d => d === 0))
 })
@@ -195,7 +196,10 @@ test('CC64 changes sounding duration without extending contact or hiding a hold 
   assert.ok(Math.abs(exported.notes[0].end - .4) < .001)
   const shortened = compare(score.notes, [{ ...s.strikes[0], end: .2 }], score.pedal)
   assert.ok(shortened.duration! > 199)
-  assert.ok(shortened.sounding! < .001)
+  // The pedal masks only the release difference. Hammer flight can
+  // leave a small onset error, identical for both sounding durations.
+  assert.ok(Math.abs(shortened.sounding! - s.quality.sounding!) < .001)
+  assert.ok(shortened.sounding! < 1 / 360 * 1000)
 })
 
 test('only redundant zero-tick duplicate attacks are removed', () => {
