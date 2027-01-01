@@ -1,6 +1,7 @@
 # Guide Fingering
 
-Import a piano MIDI or MusicXML file, select bars and let the software suggest comfortable fingerings. Inspect hand motion and stress during the simulated performance.
+An application that computes fingerings for piano music using a biomechanical simulation of the hand and the keyboard.
+The optimizer takes a midi or music xml file and tries to find hand motions that produce the specified music while minimizing the stress in muscles and tendons.
 
 ## Quick start
 
