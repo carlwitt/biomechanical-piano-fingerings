@@ -47,8 +47,8 @@ test('Schumann bar 1 keeps the reference fingers through the wide dyad and thumb
   const left = result.motions.find(m => m.side === 'left')!
   for (let f = Math.ceil(index.start * HZ); f <= Math.floor(result.quality.pairs[5]!.end * HZ); f++) {
     const { chains } = poseAt(left, f / HZ)
-    assert.ok(-chains[4].points[3].z < 82, 'little finger too deep')
-    assert.ok(-chains[1].points[3].z < 112, 'index too deep')
+    assert.ok(-chains[4].points[3].z < 68, 'little finger too deep')
+    assert.ok(-chains[1].points[3].z < 99, 'index too deep')
   }
   const keyboard = new Keyboard()
   let sharedSupport = false

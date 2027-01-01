@@ -374,10 +374,15 @@ function recoverThumbReach(original: Result, solution: Plan, prepare: () => { mo
   if (!reaches.length) return original
 
   let best = original
-  // Try a shallower and a deeper placement, measured in mm from the
-  // flat front of a sharp or from the lip of a natural.
-  const placements = [{ sharp: 30, natural: 10 }, { sharp: 38, natural: 14 }]
-  for (const placement of placements) for (const lead of [.015, .027, .04]) {
+  // Prefer the staggered grip seen in the performance: little finger on
+  // the bevel, index on the flat. Give the thumb time to take the load.
+  const bevel = { sharp: 28, bassOffset: 5, natural: 14, leads: [.05] }
+  const placements = [
+    ...(reaches.some(reach => reach.bass.key.black) ? [bevel] : []),
+    { sharp: 30, bassOffset: -3, natural: 10, leads: [.015, .027, .04] },
+    { sharp: 38, bassOffset: -3, natural: 14, leads: [.015, .027, .04] },
+  ]
+  for (const placement of placements) for (const lead of placement.leads) {
     const { motions, restored } = prepare()
     let adjusted = false
     for (const { side, bass, index, thumb } of reaches) {
@@ -391,7 +396,7 @@ function recoverThumbReach(original: Result, solution: Plan, prepare: () => { mo
         // Preserve the staggered pads through the final collision pass.
         motion.coordinated = true
         low.sustainDepth = support.sustainDepth = true
-        low.contactZ = SHARP_FLAT_FRONT - 3
+        low.contactZ = SHARP_FLAT_FRONT + placement.bassOffset
         support.contactZ = SHARP_FLAT_FRONT - placement.sharp
       } else {
         // Keep the outside fingers near the front of the white keys.
@@ -416,6 +421,7 @@ function recoverThumbReach(original: Result, solution: Plan, prepare: () => { mo
       const from = strike(index.note.id), to = strike(thumb.note.id)
       return to.start - from.end > 1 / HZ || !sharesSupport(motions, from, to)
     })) continue
+    if (placement === bevel) return candidate
     if (compareGrades(grade, assess(best)) < 0) best = candidate
   }
   return best
