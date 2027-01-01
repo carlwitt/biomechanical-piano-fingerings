@@ -19,6 +19,7 @@ export interface Gesture {
   position?: 'front' | 'over'
   exchange?: boolean
   contactZ?: number
+  sustainDepth?: boolean
   holdDepth?: number
 }
 export const HZ = 360

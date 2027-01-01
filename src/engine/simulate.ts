@@ -376,7 +376,7 @@ function recoverThumbReach(original: Result, solution: Plan, prepare: () => { mo
   let best = original
   // Try a shallower and a deeper placement, measured in mm from the
   // flat front of a sharp or from the lip of a natural.
-  const placements = [{ sharp: 28, natural: 10 }, { sharp: 38, natural: 14 }]
+  const placements = [{ sharp: 30, natural: 10 }, { sharp: 38, natural: 14 }]
   for (const placement of placements) for (const lead of [.015, .027, .04]) {
     const { motions, restored } = prepare()
     let adjusted = false
@@ -388,6 +388,9 @@ function recoverThumbReach(original: Result, solution: Plan, prepare: () => { mo
       const lift = next.note.start - lead
       if (lift >= low.lift || lift < low.note.start + .09) continue
       if (bass.key.black) {
+        // Preserve the staggered pads through the final collision pass.
+        motion.coordinated = true
+        low.sustainDepth = support.sustainDepth = true
         low.contactZ = SHARP_FLAT_FRONT - 3
         support.contactZ = SHARP_FLAT_FRONT - placement.sharp
       } else {

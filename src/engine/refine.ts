@@ -119,7 +119,7 @@ class Path extends Projector {
       const x=g.deep ? (key.tailLeft+key.tailRight)/2 : key.x
       const margin = g.deep ? .28 : key.black ? 3 : 4
       const dx=clamp(p.x,x-margin,x+margin)-p.x
-      const dz=clamp(p.z, key.black||g.deep?-142:-47,key.black?-69:g.deep?-64:-3)-p.z
+      const dz=(g.sustainDepth ? g.contactZ! : clamp(p.z, key.black||g.deep?-142:-47,key.black?-69:g.deep?-64:-3))-p.z
       const goal=targetAt(g,t,p.z).y
       const dy=goal-p.y
       const curl=i ? Math.max(0,p.z-joint.z-.2) : 0

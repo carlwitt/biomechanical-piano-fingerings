@@ -49,14 +49,16 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
     momentPeakNm = 0,
     minMarginMm = Infinity,
     maxDriftMm = 0
+  let rearRisk = 0
   let moment = 0,
     instability = 0,
     vulnerable = 0,
     nearFront = 0
-  for (const [hit, { x, z, stroke, driftMm, frontMarginMm }] of board.contacts) {
+  for (const [hit, { x, z, stroke, driftMm, frontMarginMm, rearZ }] of board.contacts) {
     const key = keyFor(hit.pitch)!
     const forceN = strikeForce(key, z, stroke)
     const stability = contactStability(key, x, z)
+    let depth = -rearZ
     let momentNm = 0
     const motion = motions.find((m) => m.side === hit.side)
     if (motion && hit.finger > 0) {
@@ -64,6 +66,8 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
       // Report the largest absolute external joint moment in the striking digit.
       const pose = poseAt(motion, hit.start)
       const points = pose.chains[hit.finger - 1].points
+      // A link can drive the key while the tip extends behind it.
+      depth = Math.max(depth, -points[3].z)
       for (let j = 0; j < 4; j++) {
         const axis = pose.axes![6 + 4 * (hit.finger - 1) + j]
         const base = points[Math.max(0, j - 1)]
@@ -71,6 +75,9 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
         momentNm = Math.max(momentNm, (Math.abs(leverMm) * forceN) / 1000)
       }
     }
+    // The last 30 mm before the fallboard offer little leverage. Score
+    // each strike once, even if it stays deep for many replay frames.
+    rearRisk += clamp((depth - (LENGTH - 30)) / 30, 0, 1) ** 2
     readings.set(hit, { ...stability, forceN, momentNm, driftMm, frontMarginMm })
     maxDriftMm = Math.max(maxDriftMm, driftMm)
     forcePeakN = Math.max(forcePeakN, forceN)
@@ -86,6 +93,7 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
   }
   const count = Math.max(1, readings.size)
   // Small, bounded experimental deductions. Neither is a feasibility limit.
+  const rearPenalty = 4 * Math.sqrt(rearRisk / count)
   const momentPenalty = 2 * Math.sqrt(moment / count)
   const stabilityPenalty = 2 * Math.sqrt(instability / count)
   return {
@@ -99,7 +107,8 @@ export function contactLoads(board: Keyboard, motions: HandMotion[]) {
       nearFront,
       momentPenalty,
       stabilityPenalty,
-      penalty: momentPenalty + stabilityPenalty,
+      rearPenalty,
+      penalty: momentPenalty + stabilityPenalty + rearPenalty,
     },
   }
 }
